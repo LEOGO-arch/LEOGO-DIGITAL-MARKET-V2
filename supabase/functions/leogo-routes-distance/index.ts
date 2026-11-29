@@ -137,32 +137,32 @@ Deno.serve(async (request: Request) => {
     const distanceKm = Math.round((distanceMeters / 1000) * 10) / 10;
     const durationSeconds = durationMatch ? Math.round(Number(durationMatch[1])) : null;
 
-    if (kind === "marketplace" && routeContext) {
-      const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-      if (!serviceRoleKey) return json(503, { error: "Secure route storage is not configured" });
-      const saveResponse = await fetch(`${supabaseUrl}/rest/v1/marketplace_route_estimates`, {
-        method: "POST",
-        headers: {
-          apikey: serviceRoleKey,
-          Authorization: `Bearer ${serviceRoleKey}`,
-          "Content-Type": "application/json",
-          Prefer: "return=minimal",
-        },
-        body: JSON.stringify({
-          user_id: user.id,
-          origin_center_id: routeContext.origin_center_id,
-          origin_latitude: origin.latitude,
-          origin_longitude: origin.longitude,
-          destination_latitude: destination.latitude,
-          destination_longitude: destination.longitude,
-          distance_km: distanceKm,
-          duration_seconds: durationSeconds,
-        }),
-      });
-      if (!saveResponse.ok) {
-        console.error("Could not save verified Marketplace route estimate:", saveResponse.status);
-        return json(502, { error: "Secure route quote could not be saved" });
-      }
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!serviceRoleKey) return json(503, { error: "Secure route storage is not configured" });
+    const storagePath = kind === "marketplace" ? "marketplace_route_estimates" : "transport_route_estimates";
+    const routeRecord: Record<string, unknown> = {
+      user_id: user.id,
+      origin_latitude: origin.latitude,
+      origin_longitude: origin.longitude,
+      destination_latitude: destination.latitude,
+      destination_longitude: destination.longitude,
+      distance_km: distanceKm,
+      duration_seconds: durationSeconds,
+    };
+    if (kind === "marketplace" && routeContext) routeRecord.origin_center_id = routeContext.origin_center_id;
+    const saveResponse = await fetch(`${supabaseUrl}/rest/v1/${storagePath}`, {
+      method: "POST",
+      headers: {
+        apikey: serviceRoleKey,
+        Authorization: `Bearer ${serviceRoleKey}`,
+        "Content-Type": "application/json",
+        Prefer: "return=minimal",
+      },
+      body: JSON.stringify(routeRecord),
+    });
+    if (!saveResponse.ok) {
+      console.error("Could not save verified route estimate:", saveResponse.status);
+      return json(502, { error: "Secure route quote could not be saved" });
     }
 
     return json(200, { distance_km: distanceKm, duration_seconds: durationSeconds, distance_source: "google_routes_drive" });
