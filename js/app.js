@@ -1757,11 +1757,10 @@
     }
     const locationLink=document.getElementById('checkoutLocationLink')?.value.trim()||'';
     const pin=checkoutCoordinates?.value.trim()||locationLink;
-    if(!pin){updateCheckoutFees();return null;}
     try{
       const {data,error}=await client.rpc('customer_marketplace_delivery_distance_quote',{
         p_county:checkoutCounty?.value||null,p_sub_county:checkoutSubCounty?.value||null,
-        p_estate:document.getElementById('checkoutEstate')?.value.trim()||null,p_location_link:locationLink||pin
+        p_estate:document.getElementById('checkoutEstate')?.value.trim()||null,p_location_link:locationLink||pin||null
       });
       if(error)throw error;
       if(request!==checkoutDistanceQuoteRequest)return null;
