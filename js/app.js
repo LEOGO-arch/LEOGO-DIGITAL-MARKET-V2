@@ -1758,16 +1758,30 @@
     const locationLink=document.getElementById('checkoutLocationLink')?.value.trim()||'';
     const pin=checkoutCoordinates?.value.trim()||locationLink;
     try{
-      const {data,error}=await client.rpc('customer_marketplace_delivery_distance_quote',{
+      const quoteArgs={
         p_county:checkoutCounty?.value||null,p_sub_county:checkoutSubCounty?.value||null,
         p_estate:document.getElementById('checkoutEstate')?.value.trim()||null,p_location_link:locationLink||pin||null
-      });
+      };
+      const loadDistanceQuote=()=>client.rpc('customer_marketplace_delivery_distance_quote',quoteArgs);
+      let {data,error}=await loadDistanceQuote();
       if(error)throw error;
+      if(!data?.applied&&data?.enabled&&data?.reason==='road_route_required'){
+        const {error:routeError}=await client.functions.invoke('leogo-routes-distance',{
+          body:{
+            kind:'marketplace',county:checkoutCounty?.value||'',sub_county:checkoutSubCounty?.value||'',
+            estate:document.getElementById('checkoutEstate')?.value.trim()||'',location_link:locationLink||pin||''
+          }
+        });
+        if(routeError)throw routeError;
+        if(request!==checkoutDistanceQuoteRequest)return null;
+        ({data,error}=await loadDistanceQuote());
+        if(error)throw error;
+      }
       if(request!==checkoutDistanceQuoteRequest)return null;
       if(data?.applied){
         checkoutDistanceQuote=data;checkoutDistanceQuoteKey=key;
         if(checkoutDistanceGuidance){
-          checkoutDistanceGuidance.textContent='Approx. '+Number(data.distance_km).toLocaleString('en-KE',{maximumFractionDigits:1})+' km from '+(data.origin_center_name||'the matching LEOGO Sorting Center')+' · distance fee '+deliveryMoney(data.delivery_fee_kes)+'. Approximate straight-line estimate.';
+          checkoutDistanceGuidance.textContent='Approx. '+Number(data.distance_km).toLocaleString('en-KE',{maximumFractionDigits:1})+' km from '+(data.origin_center_name||'the matching LEOGO Sorting Center')+' · distance fee '+deliveryMoney(data.delivery_fee_kes)+'. Google Maps road distance.';
           checkoutDistanceGuidance.hidden=false;
         }
       }else if(data?.enabled&&checkoutDistanceGuidance){
