@@ -501,8 +501,9 @@
 .staff-card-permissions>small{font-size:8px;color:#7a8798;white-space:nowrap}
 .staff-card-permissions>span{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
 .staff-card-permissions b{font-size:7px;border:1px solid #dfe6ee;border-radius:999px;background:#f8fafc;padding:4px 6px;color:#536075}
-.staff-directory-actions{display:flex;justify-content:flex-end;margin-top:10px}
+.staff-directory-actions{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap;margin-top:10px}
 .staff-directory-actions button{border:1px solid #cfd8e4;border-radius:9px;background:#eef3f9;color:#07152f;padding:8px 10px;font-size:9px;font-weight:900;cursor:pointer}
+.staff-directory-actions [data-next-status="suspended"]{border-color:#f4b4b4;background:#fff1f1;color:#9b1c1c}
 .staff-owner-protected{font-size:8px;color:#647287;background:#f4f6f9;border-radius:999px;padding:6px 9px}
 .staff-access-editor{margin-top:17px}
 .staff-editor-actions{display:flex;justify-content:flex-end;margin-top:13px}
