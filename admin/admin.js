@@ -893,6 +893,8 @@
       [loadPickupStations, () => adminHas('orders.read') || adminHas('delivery.manage')],
       [loadWalletSettings, () => adminHas('approvals.read') || adminHas('fees.manage')],
       [loadTransportFinanceSettings, () => adminHas('settings.manage') || adminHas('fees.manage') || adminHas('delivery.manage')],
+      [loadMarketplaceDistancePricing, () => adminHas('settings.manage') || adminHas('fees.manage') || adminHas('delivery.manage')],
+      [loadTransportDistanceGuidanceRates, () => adminHas('settings.manage') || adminHas('fees.manage') || adminHas('delivery.manage')],
       [loadDeliveryRateSettings, () => adminHas('settings.manage') || adminHas('fees.manage') || adminHas('delivery.manage') || adminHas('approvals.read')],
       [loadAccommodationFinanceSettings, () => adminHas('settings.manage') || adminHas('fees.manage') || adminHas('approvals.read')],
       [loadPremiumCustomers, () => adminHas('premium.read')],
@@ -6040,6 +6042,75 @@
     });
   };
 
+  const loadMarketplaceDistancePricing = async () => {
+    const {data,error}=await db.rpc('admin_get_marketplace_distance_pricing');
+    if(error)throw error;
+    const form=$('#marketplaceDistancePricingForm');
+    if(form&&data){
+      form.elements.enabled.checked=Boolean(data.enabled);
+      form.elements.base_amount_kes.value=Number(data.base_amount_kes||0);
+      form.elements.per_km_amount_kes.value=Number(data.per_km_amount_kes||0);
+    }
+  };
+  const saveMarketplaceDistancePricing = async (event) => {
+    event.preventDefault();
+    const button=event.submitter;
+    await withButtonLock(button,'Saving…',async()=>{
+      const form=event.currentTarget;
+      const {error}=await db.rpc('admin_update_marketplace_distance_pricing',{
+        p_enabled:Boolean(form.elements.enabled.checked),
+        p_base_amount_kes:Number(form.elements.base_amount_kes.value),
+        p_per_km_amount_kes:Number(form.elements.per_km_amount_kes.value)
+      });
+      if(error){setFormStatus($('#marketplaceDistancePricingStatus'),friendlyError(error),'error');return;}
+      setFormStatus($('#marketplaceDistancePricingStatus'),form.elements.enabled.checked
+        ? 'Distance pricing is enabled for new Marketplace orders. Orders without a usable pin or dispatch-center location keep the existing zone fee.'
+        : 'Distance pricing is off. Existing Marketplace zone fees remain in use.','success');
+      await Promise.all([loadMarketplaceDistancePricing(),loadAuditLog().catch(()=>{})]);
+    });
+  };
+  const renderTransportDistanceGuidanceRates = (rows=[]) => {
+    const target=$('#transportDistanceGuidanceRows');
+    if(!target)return;
+    target.innerHTML=rows.length?rows.map((row)=>
+      '<article class="settings-card"><div><strong>'+escapeHtml(row.vehicle_type)+'</strong><small>Base guide '+formatMoney(row.base_amount_kes)+' · '+formatMoney(row.per_km_amount_kes)+' per km · '+(row.is_active?'Shown':'Hidden')+'</small></div><button type="button" class="secondary" data-edit-distance-guidance="'+escapeHtml(row.vehicle_type)+'">Edit</button></article>'
+    ).join(''):'<div class="empty-state wide">No transport distance guidance rates saved.</div>';
+    target.querySelectorAll('[data-edit-distance-guidance]').forEach((button)=>button.addEventListener('click',()=>{
+      const row=rows.find((item)=>String(item.vehicle_type)===button.dataset.editDistanceGuidance);
+      const form=$('#transportDistanceGuidanceForm');
+      if(!row||!form)return;
+      form.elements.vehicle_type.value=row.vehicle_type;
+      form.elements.base_amount_kes.value=Number(row.base_amount_kes||0);
+      form.elements.per_km_amount_kes.value=Number(row.per_km_amount_kes||0);
+      form.elements.is_active.checked=Boolean(row.is_active);
+      form.scrollIntoView({behavior:'smooth',block:'center'});
+    }));
+  };
+  const loadTransportDistanceGuidanceRates = async () => {
+    const {data,error}=await db.rpc('admin_list_transport_distance_guidance_rates');
+    if(error)throw error;
+    renderTransportDistanceGuidanceRates(Array.isArray(data)?data:[]);
+  };
+  const saveTransportDistanceGuidanceRate = async (event) => {
+    event.preventDefault();
+    const button=event.submitter;
+    await withButtonLock(button,'Saving…',async()=>{
+      const form=event.currentTarget;
+      const {error}=await db.rpc('admin_save_transport_distance_guidance_rate',{
+        p_vehicle_type:form.elements.vehicle_type.value.trim(),
+        p_base_amount_kes:Number(form.elements.base_amount_kes.value),
+        p_per_km_amount_kes:Number(form.elements.per_km_amount_kes.value),
+        p_is_active:Boolean(form.elements.is_active.checked)
+      });
+      if(error){setFormStatus($('#transportDistanceGuidanceStatus'),friendlyError(error),'error');return;}
+      setFormStatus($('#transportDistanceGuidanceStatus'),'Mode-specific guidance rate saved. Provider quotes remain the payable transport price.','success');
+      form.elements.vehicle_type.value='';
+      form.elements.base_amount_kes.value='';
+      form.elements.per_km_amount_kes.value='';
+      form.elements.is_active.checked=true;
+      await Promise.all([loadTransportDistanceGuidanceRates(),loadAuditLog().catch(()=>{})]);
+    });
+  };
   const loadTransportFinanceSettings = async () => {
     const {data,error}=await db.rpc('admin_get_transport_finance_settings');
     if(error)throw error;
@@ -8413,6 +8484,8 @@
     $('#customerThemeForm')?.addEventListener('input', renderCustomerThemePreview);
     $('#walletFeesForm').addEventListener('submit', saveWalletSettings);
     $('#transportFinanceSettingsForm')?.addEventListener('submit', saveTransportFinanceSettings);
+    $('#marketplaceDistancePricingForm')?.addEventListener('submit',saveMarketplaceDistancePricing);
+    $('#transportDistanceGuidanceForm')?.addEventListener('submit',saveTransportDistanceGuidanceRate);
     $('#accommodationFinanceSettingsForm')?.addEventListener('submit', saveAccommodationFinanceSettings);
     $('#addPaymentAccount').addEventListener('click', () => openPaymentModal());
     $('#paymentAccountType').addEventListener('change', togglePaymentFields);
