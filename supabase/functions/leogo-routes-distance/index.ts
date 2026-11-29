@@ -130,7 +130,7 @@ Deno.serve(async (request: Request) => {
     const result = await routeResponse.json();
     const route = Array.isArray(result?.routes) ? result.routes[0] : null;
     const distanceMeters = Number(route?.distanceMeters);
-    const durationMatch = typeof route?.duration === "string" ? route.duration.match(/^(\\d+(?:\\.\\d+)?)s$/) : null;
+    const durationMatch = typeof route?.duration === "string" ? route.duration.match(/^(\d+(?:\.\d+)?)s$/) : null;
     if (!Number.isFinite(distanceMeters) || distanceMeters <= 0) {
       return json(404, { error: "No driving route was found for these pins" });
     }
