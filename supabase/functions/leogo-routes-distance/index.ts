@@ -20,9 +20,7 @@ function validPoint(value: unknown): value is Point {
 }
 
 Deno.serve(async (request: Request) => {
-  if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: corsHeaders });
-  }
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
   if (request.method !== "POST") return json(405, { error: "POST required" });
 
   const authorization = request.headers.get("Authorization");
@@ -32,12 +30,14 @@ Deno.serve(async (request: Request) => {
     return json(401, { error: "Sign in to calculate a route" });
   }
 
-  // The gateway verifies the JWT; confirm it resolves to an actual signed-in user too.
+  let user: { id?: string };
   try {
     const userResponse = await fetch(`${supabaseUrl}/auth/v1/user`, {
       headers: { apikey: anonKey, Authorization: authorization },
     });
     if (!userResponse.ok) return json(401, { error: "Sign in to calculate a route" });
+    user = await userResponse.json();
+    if (!user.id) return json(401, { error: "Sign in to calculate a route" });
   } catch {
     return json(503, { error: "Sign-in verification is temporarily unavailable" });
   }
@@ -58,10 +58,47 @@ Deno.serve(async (request: Request) => {
     return json(400, { error: "Invalid route request" });
   }
 
-  const origin = body.origin;
-  const destination = body.destination;
-  if (!validPoint(origin) || !validPoint(destination)) {
-    return json(400, { error: "Pin valid origin and destination coordinates" });
+  const kind = body.kind === "marketplace" ? "marketplace" : body.kind === "transport" ? "transport" : "";
+  if (!kind) return json(400, { error: "Choose a supported route type" });
+
+  let origin: Point;
+  let destination: Point;
+  let routeContext: Record<string, unknown> | null = null;
+  if (kind === "marketplace") {
+    const county = typeof body.county === "string" ? body.county.slice(0, 100) : "";
+    const subCounty = typeof body.sub_county === "string" ? body.sub_county.slice(0, 100) : "";
+    const estate = typeof body.estate === "string" ? body.estate.slice(0, 100) : "";
+    const locationLink = typeof body.location_link === "string" ? body.location_link.slice(0, 1000) : "";
+    try {
+      const contextResponse = await fetch(`${supabaseUrl}/rest/v1/rpc/customer_marketplace_delivery_route_context`, {
+        method: "POST",
+        headers: { apikey: anonKey, Authorization: authorization, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          p_county: county,
+          p_sub_county: subCounty,
+          p_estate: estate,
+          p_location_link: locationLink,
+        }),
+      });
+      if (!contextResponse.ok) return json(422, { error: "A matching pinned sorting center route is unavailable" });
+      routeContext = await contextResponse.json();
+      if (!routeContext?.enabled || !routeContext.origin_center_id) {
+        return json(409, { error: "Marketplace distance pricing is not enabled for this route" });
+      }
+      origin = { latitude: Number(routeContext.origin_latitude), longitude: Number(routeContext.origin_longitude) };
+      destination = { latitude: Number(routeContext.destination_latitude), longitude: Number(routeContext.destination_longitude) };
+      if (!validPoint(origin) || !validPoint(destination)) {
+        return json(422, { error: "Pin a valid delivery destination and configure the sorting center coordinates" });
+      }
+    } catch {
+      return json(503, { error: "Route context is temporarily unavailable" });
+    }
+  } else {
+    origin = body.origin as Point;
+    destination = body.destination as Point;
+    if (!validPoint(origin) || !validPoint(destination)) {
+      return json(400, { error: "Pin valid origin and destination coordinates" });
+    }
   }
   if (origin.latitude === destination.latitude && origin.longitude === destination.longitude) {
     return json(400, { error: "Origin and destination must be different" });
@@ -93,12 +130,41 @@ Deno.serve(async (request: Request) => {
     const result = await routeResponse.json();
     const route = Array.isArray(result?.routes) ? result.routes[0] : null;
     const distanceMeters = Number(route?.distanceMeters);
-    const durationMatch = typeof route?.duration === "string" ? route.duration.match(/^(\d+(?:\.\d+)?)s$/) : null;
+    const durationMatch = typeof route?.duration === "string" ? route.duration.match(/^(\\d+(?:\\.\\d+)?)s$/) : null;
     if (!Number.isFinite(distanceMeters) || distanceMeters <= 0) {
       return json(404, { error: "No driving route was found for these pins" });
     }
     const distanceKm = Math.round((distanceMeters / 1000) * 10) / 10;
     const durationSeconds = durationMatch ? Math.round(Number(durationMatch[1])) : null;
+
+    if (kind === "marketplace" && routeContext) {
+      const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+      if (!serviceRoleKey) return json(503, { error: "Secure route storage is not configured" });
+      const saveResponse = await fetch(`${supabaseUrl}/rest/v1/marketplace_route_estimates`, {
+        method: "POST",
+        headers: {
+          apikey: serviceRoleKey,
+          Authorization: `Bearer ${serviceRoleKey}`,
+          "Content-Type": "application/json",
+          Prefer: "return=minimal",
+        },
+        body: JSON.stringify({
+          user_id: user.id,
+          origin_center_id: routeContext.origin_center_id,
+          origin_latitude: origin.latitude,
+          origin_longitude: origin.longitude,
+          destination_latitude: destination.latitude,
+          destination_longitude: destination.longitude,
+          distance_km: distanceKm,
+          duration_seconds: durationSeconds,
+        }),
+      });
+      if (!saveResponse.ok) {
+        console.error("Could not save verified Marketplace route estimate:", saveResponse.status);
+        return json(502, { error: "Secure route quote could not be saved" });
+      }
+    }
+
     return json(200, { distance_km: distanceKm, duration_seconds: durationSeconds, distance_source: "google_routes_drive" });
   } catch {
     return json(502, { error: "Road route service is temporarily unavailable" });
