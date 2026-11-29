@@ -6483,25 +6483,38 @@
     const pickup=transportCoordinatesFromLink(document.getElementById('transportPickupMapLink')?.value);
     const destination=transportCoordinatesFromLink(document.getElementById('transportDestinationMapLink')?.value);
     if(!pickup||!destination||!activeTransportDistanceVehicle?.vehicle_id){
-      target.textContent='Pin both points to see the approximate distance and mode-specific base guide. The provider quote remains the actual transport charge.';
+      target.textContent='Pin both points to see the road distance and mode-specific base guide. The provider quote remains the actual transport charge.';
       return;
     }
-    target.textContent='Calculating approximate distance and guidance…';
+    target.textContent='Calculating road route and guidance…';
     try{
-      const {data,error}=await window.leogoAuth.client.rpc('customer_get_transport_distance_guidance',{
+      const client=window.leogoAuth?.client;
+      if(!client||!window.leogoAuth?.isAuthenticated?.())throw new Error('Sign in required');
+      const {data:rateData,error:rateError}=await client.rpc('customer_get_transport_distance_guidance',{
         p_vehicle_id:activeTransportDistanceVehicle.vehicle_id,
         p_pickup_latitude:pickup.lat,p_pickup_longitude:pickup.lng,
         p_destination_latitude:destination.lat,p_destination_longitude:destination.lng
       });
-      if(error)throw error;
+      if(rateError)throw rateError;
+      if(!rateData?.available){target.textContent='Pin both points to see the road distance estimate.';return;}
+      const {data:routeData,error:routeError}=await client.functions.invoke('leogo-routes-distance',{
+        body:{origin:{latitude:pickup.lat,longitude:pickup.lng},destination:{latitude:destination.lat,longitude:destination.lng}}
+      });
+      if(routeError)throw routeError;
       if(request!==transportDistanceGuidanceRequest)return;
-      if(!data?.available){target.textContent='Pin both points to see the distance estimate.';return;}
-      const km=Number(data.distance_km||0).toLocaleString('en-KE',{maximumFractionDigits:1});
-      target.textContent=data.guidance_available
-        ? 'Approx. '+km+' km · '+String(data.vehicle_type||'Selected transport means')+' base guide: '+money(data.guidance_amount_kes)+'. Guidance only; the provider’s quote remains the actual price for your approval. Approximate straight-line distance.'
-        : 'Approx. '+km+' km. No base guide is configured for this transport means yet; the provider’s quote will be the actual price for your approval. Approximate straight-line distance.';
+      const routeKm=Number(routeData?.distance_km);
+      if(!Number.isFinite(routeKm)||routeKm<0)throw new Error('Road route unavailable');
+      const km=routeKm.toLocaleString('en-KE',{maximumFractionDigits:1});
+      const duration=Number(routeData?.duration_seconds);
+      const timeText=Number.isFinite(duration)&&duration>0?' · approx. '+Math.max(1,Math.round(duration/60))+' min drive':'';
+      if(rateData.guidance_available){
+        const guidanceAmount=Math.round(Number(rateData.base_amount_kes||0)+routeKm*Number(rateData.per_km_amount_kes||0));
+        target.textContent='Approx. '+km+' km road route'+timeText+' · '+String(rateData.vehicle_type||'Selected transport means')+' base guide: '+money(guidanceAmount)+'. Guidance only; the provider’s quote remains the actual price for your approval.';
+      }else{
+        target.textContent='Approx. '+km+' km road route'+timeText+'. No base guide is configured for this transport means yet; the provider’s quote will be the actual price for your approval.';
+      }
     }catch(error){
-      if(request===transportDistanceGuidanceRequest)target.textContent='Distance guidance is temporarily unavailable. The provider will still submit the actual quote for your approval.';
+      if(request===transportDistanceGuidanceRequest)target.textContent='Road distance guidance is temporarily unavailable. The provider will still submit the actual quote for your approval.';
     }
   };
   const setTransportPinnedLocation=(type,lat,lng)=>{
