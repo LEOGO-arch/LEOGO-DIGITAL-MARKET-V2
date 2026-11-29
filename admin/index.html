@@ -1410,6 +1410,27 @@
             </div>
             <div class="form-status" id="transportFinanceSettingsStatus"></div>
           </form>
+          <form class="settings-form" id="marketplaceDistancePricingForm">
+            <div class="form-section-head"><div><span>📍</span><div><h3>Marketplace Distance Pricing</h3><p>Optional charge from the matching LEOGO Sorting Center to the customer pin. Existing zone fees remain in use when this is off or a usable route pin/center is unavailable.</p></div></div><button type="submit">Save Distance Pricing</button></div>
+            <div class="form-grid">
+              <label class="check"><input name="enabled" type="checkbox"> Enable distance pricing for Marketplace orders</label>
+              <label><span>Base amount (KSh)</span><input name="base_amount_kes" type="number" min="0" max="100000" step="1" required><small>Added once per order.</small></label>
+              <label><span>Amount per km (KSh)</span><input name="per_km_amount_kes" type="number" min="0" max="10000" step="1" required><small>Multiplied by the estimated distance from the center.</small></label>
+            </div>
+            <div class="locked-front-note">Distance uses the pinned coordinates and is an approximate straight-line distance. Add coordinates to Sorting Center records before enabling. Pickup station orders keep their existing fees.</div>
+            <div class="form-status" id="marketplaceDistancePricingStatus"></div>
+          </form>
+          <form class="settings-form" id="transportDistanceGuidanceForm">
+            <div class="form-section-head"><div><span>🚚</span><div><h3>Transport Distance Guidance Rates</h3><p>Set a separate base amount and per-km guide for each transport vehicle type. This estimate never replaces the provider’s quoted transport price.</p></div></div><button type="submit">Save Guidance Rate</button></div>
+            <div class="form-grid">
+              <label><span>Transport means / vehicle type</span><input name="vehicle_type" maxlength="80" required placeholder="e.g. motorcycle, pickup, van, bus"></label>
+              <label><span>Base guide (KSh)</span><input name="base_amount_kes" type="number" min="0" max="100000" step="1" required></label>
+              <label><span>Guide per km (KSh)</span><input name="per_km_amount_kes" type="number" min="0" max="10000" step="1" required></label>
+              <label class="check"><input name="is_active" type="checkbox" checked> Show this guidance rate</label>
+            </div>
+            <div id="transportDistanceGuidanceRows" class="form-grid"><div class="loading-card wide">Loading vehicle guidance rates…</div></div>
+            <div class="form-status" id="transportDistanceGuidanceStatus"></div>
+          </form>
           <form class="settings-form" id="accommodationFinanceSettingsForm">
             <div class="form-section-head"><div><span>🏨</span><div><h3>Accommodation Pricing Rules</h3><p>Applied to new hotel and accommodation bookings. Each booking keeps a snapshot of the rates used when it was created.</p></div></div><button type="submit">Save Accommodation Rates</button></div>
             <div class="form-grid">
