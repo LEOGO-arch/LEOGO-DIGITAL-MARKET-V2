@@ -1484,6 +1484,10 @@
   const checkoutPinLocation = document.getElementById('checkoutPinLocation');
   const checkoutPinStatus = document.getElementById('checkoutPinStatus');
   const checkoutCoordinates = document.getElementById('checkoutCoordinates');
+  const checkoutDistanceGuidance = document.getElementById('checkoutDistanceGuidance');
+  let checkoutDistanceQuote=null;
+  let checkoutDistanceQuoteKey='';
+  let checkoutDistanceQuoteRequest=0;
   let pickupStations = [];
   let deliveryRateSettings = { cbd_fee_kes:50, estate_fee_kes:80, outside_town_fee_kes:200, standard_max_weight_kg:50, standard_max_area_sqm:1, rate_note:'' };
   let orderSettings = { cod_limit_kes:10000, service_fee_threshold_kes:3000, service_fee_below_percent:2, service_fee_at_or_above_percent:1.5 };
@@ -1736,6 +1740,52 @@
     panel?.classList.remove('is-covered');
   }
 
+  const checkoutDistanceQuoteKeyForCurrent=()=>JSON.stringify({
+    zone:checkoutDeliveryZone?.value||'',county:checkoutCounty?.value||'',subCounty:checkoutSubCounty?.value||'',
+    estate:document.getElementById('checkoutEstate')?.value.trim()||'',
+    locationLink:document.getElementById('checkoutLocationLink')?.value.trim()||''
+  });
+  async function refreshCheckoutDistanceQuote(){
+    const client=window.leogoAuth?.client;
+    const zone=checkoutDeliveryZone?.value||'';
+    const key=checkoutDistanceQuoteKeyForCurrent();
+    const request=++checkoutDistanceQuoteRequest;
+    checkoutDistanceQuote=null;checkoutDistanceQuoteKey='';
+    if(checkoutDistanceGuidance)checkoutDistanceGuidance.hidden=true;
+    if(!client||!window.leogoAuth?.isAuthenticated?.()||!['cbd','estate','outside'].includes(zone)){
+      updateCheckoutFees();return null;
+    }
+    const locationLink=document.getElementById('checkoutLocationLink')?.value.trim()||'';
+    const pin=checkoutCoordinates?.value.trim()||locationLink;
+    if(!pin){updateCheckoutFees();return null;}
+    try{
+      const {data,error}=await client.rpc('customer_marketplace_delivery_distance_quote',{
+        p_county:checkoutCounty?.value||null,p_sub_county:checkoutSubCounty?.value||null,
+        p_estate:document.getElementById('checkoutEstate')?.value.trim()||null,p_location_link:locationLink||pin
+      });
+      if(error)throw error;
+      if(request!==checkoutDistanceQuoteRequest)return null;
+      if(data?.applied){
+        checkoutDistanceQuote=data;checkoutDistanceQuoteKey=key;
+        if(checkoutDistanceGuidance){
+          checkoutDistanceGuidance.textContent='Approx. '+Number(data.distance_km).toLocaleString('en-KE',{maximumFractionDigits:1})+' km from '+(data.origin_center_name||'the matching LEOGO Sorting Center')+' · distance fee '+deliveryMoney(data.delivery_fee_kes)+'. Approximate straight-line estimate.';
+          checkoutDistanceGuidance.hidden=false;
+        }
+      }else if(data?.enabled&&checkoutDistanceGuidance){
+        const messages={destination_pin_required:'Pin the delivery destination to calculate the distance amount. Current zone fee is shown until a valid pin is available.',sorting_center_location_missing:'A matching Sorting Center still needs map coordinates. The current zone fee remains in use.',destination_pin_invalid:'The destination pin could not be read. The current zone fee remains in use.'};
+        checkoutDistanceGuidance.textContent=messages[data.reason]||'Distance pricing is enabled, but a matching pin/center is not ready. The current zone fee remains in use.';
+        checkoutDistanceGuidance.hidden=false;
+      }
+    }catch(error){
+      if(request===checkoutDistanceQuoteRequest&&checkoutDistanceGuidance){
+        checkoutDistanceGuidance.textContent='Distance quote is temporarily unavailable. The existing zone fee remains shown.';
+        checkoutDistanceGuidance.hidden=false;
+      }
+      console.warn('Marketplace distance quote unavailable:',error);
+    }
+    if(request===checkoutDistanceQuoteRequest)updateCheckoutFees();
+    return checkoutDistanceQuote;
+  }
   function updateCheckoutFees() {
     window.leogoDeliveryEta?.showCheckout(testCart,checkoutCounty?.value,checkoutDeliveryZone?.value);
     const subtotal = Number(checkoutShell?.dataset.checkoutOriginalSubtotal || checkoutShell?.dataset.checkoutSubtotal || 0);
@@ -1748,7 +1798,12 @@
       quote: { amount: null, label: 'Admin quote' },
       pickup: { amount: Number(selectedPickupStation()?.shipping_fee_kes??0), label: selectedPickupStation() ? deliveryMoney(selectedPickupStation()?.shipping_fee_kes??0) : 'Select pickup station' }
     };
-    const delivery = deliveryRules[checkoutDeliveryZone?.value];
+    let delivery = deliveryRules[checkoutDeliveryZone?.value];
+    const currentDistanceKey=checkoutDistanceQuoteKeyForCurrent();
+    if(checkoutDistanceQuote?.applied&&checkoutDistanceQuoteKey===currentDistanceKey){
+      const amount=Number(checkoutDistanceQuote.delivery_fee_kes);
+      delivery={amount,label:deliveryMoney(amount)};
+    }
     const station = checkoutDeliveryZone?.value === 'pickup' ? selectedPickupStation() : null;
     const pickupRate = Number(station?.service_fee_percent || 0);
     const pickupFee = subtotal * (pickupRate / 100);
@@ -1879,6 +1934,7 @@
         if (checkoutLocationLink) checkoutLocationLink.value = mapsLink;
         checkoutPinStatus.textContent = '✓ Location pinned and the Google Maps link was added automatically.';
         checkoutPinLocation.disabled = false;
+        void refreshCheckoutDistanceQuote();
       },
       () => {
         checkoutPinStatus.textContent = 'Location could not be pinned. Paste a location link or continue with the written address.';
@@ -1888,6 +1944,8 @@
     );
   });
 
+  document.getElementById('checkoutLocationLink')?.addEventListener('change',()=>void refreshCheckoutDistanceQuote());
+  [checkoutCounty,checkoutSubCounty,checkoutDeliveryZone,document.getElementById('checkoutEstate')].forEach((input)=>input?.addEventListener('change',()=>void refreshCheckoutDistanceQuote()));
   const checkoutDetailsStep = document.getElementById('checkoutDetailsStep');
   const checkoutPaymentStep = document.getElementById('checkoutPaymentStep');
   const continueToPayment = document.getElementById('continueToPayment');
@@ -6417,7 +6475,36 @@
     const maps=text.match(/(?:@|q=|query=)(-?\d{1,2}(?:\.\d+)?)[,%2C\s]+(-?\d{1,3}(?:\.\d+)?)/i);
     return maps?{lat:Number(maps[1]),lng:Number(maps[2])}:null;
   };
-
+  let activeTransportDistanceVehicle=null;
+  let transportDistanceGuidanceRequest=0;
+  const refreshTransportDistanceGuidancePreview=async()=>{
+    const target=document.getElementById('transportDistanceGuidancePreview');
+    if(!target)return;
+    const request=++transportDistanceGuidanceRequest;
+    const pickup=transportCoordinatesFromLink(document.getElementById('transportPickupMapLink')?.value);
+    const destination=transportCoordinatesFromLink(document.getElementById('transportDestinationMapLink')?.value);
+    if(!pickup||!destination||!activeTransportDistanceVehicle?.vehicle_id){
+      target.textContent='Pin both points to see the approximate distance and mode-specific base guide. The provider quote remains the actual transport charge.';
+      return;
+    }
+    target.textContent='Calculating approximate distance and guidance…';
+    try{
+      const {data,error}=await window.leogoAuth.client.rpc('customer_get_transport_distance_guidance',{
+        p_vehicle_id:activeTransportDistanceVehicle.vehicle_id,
+        p_pickup_latitude:pickup.lat,p_pickup_longitude:pickup.lng,
+        p_destination_latitude:destination.lat,p_destination_longitude:destination.lng
+      });
+      if(error)throw error;
+      if(request!==transportDistanceGuidanceRequest)return;
+      if(!data?.available){target.textContent='Pin both points to see the distance estimate.';return;}
+      const km=Number(data.distance_km||0).toLocaleString('en-KE',{maximumFractionDigits:1});
+      target.textContent=data.guidance_available
+        ? 'Approx. '+km+' km · '+String(data.vehicle_type||'Selected transport means')+' base guide: '+money(data.guidance_amount_kes)+'. Guidance only; the provider’s quote remains the actual price for your approval. Approximate straight-line distance.'
+        : 'Approx. '+km+' km. No base guide is configured for this transport means yet; the provider’s quote will be the actual price for your approval. Approximate straight-line distance.';
+    }catch(error){
+      if(request===transportDistanceGuidanceRequest)target.textContent='Distance guidance is temporarily unavailable. The provider will still submit the actual quote for your approval.';
+    }
+  };
   const setTransportPinnedLocation=(type,lat,lng)=>{
     const latitude=Number(lat),longitude=Number(lng);
     const isPickup=type==='pickup';
@@ -6430,6 +6517,7 @@
     const link='https://www.google.com/maps?q='+latitude.toFixed(7)+','+longitude.toFixed(7);
     if(input)input.value=link;
     if(statusTarget)statusTarget.textContent='✓ Pinned: '+latitude.toFixed(7)+', '+longitude.toFixed(7);
+    void refreshTransportDistanceGuidancePreview();
     return true;
   };
 
@@ -6459,13 +6547,18 @@
   document.getElementById('transportDestinationMapLink')?.addEventListener('change',(event)=>{
     const coords=transportCoordinatesFromLink(event.currentTarget.value);
     if(coords)setTransportPinnedLocation('destination',coords.lat,coords.lng);
+    else void refreshTransportDistanceGuidancePreview();
   });
+  document.getElementById('transportPickupMapLink')?.addEventListener('input',()=>void refreshTransportDistanceGuidancePreview());
+  document.getElementById('transportDestinationMapLink')?.addEventListener('input',()=>void refreshTransportDistanceGuidancePreview());
 
   const closeTransportRequestModal=()=>{
     if(!transportRequestModal)return;
     transportRequestModal.classList.remove('open');
     transportRequestModal.setAttribute('aria-hidden','true');
     document.body.style.overflow='';
+    activeTransportDistanceVehicle=null;
+    transportDistanceGuidanceRequest++;
   };
 
   const renderTransportPickupSubCounties=(preferred='')=>{
@@ -6489,6 +6582,7 @@
     if(!user){openCustomerShell('auth');return;}
     const item=customerPublicTransportVehicles.find((row)=>String(row.vehicle_id)===String(vehicleId));
     if(!item)return;
+    activeTransportDistanceVehicle=item;
     transportRequestForm?.reset();
     document.getElementById('transportRequestProviderId').value=item.provider_id||'';
     document.getElementById('transportRequestVehicleId').value=item.vehicle_id||'';
@@ -6510,6 +6604,7 @@
     }catch(error){console.warn('Transport pickup location could not prefill:',error);}
     const date=document.getElementById('transportPreferredDate');if(date)date.min=new Date().toISOString().slice(0,10);
     const target=document.getElementById('transportRequestStatus');if(target){target.textContent='';target.className='service-request-status';}
+    void refreshTransportDistanceGuidancePreview();
     transportRequestModal.classList.add('open');
     transportRequestModal.setAttribute('aria-hidden','false');
     document.body.style.overflow='hidden';
@@ -6584,6 +6679,7 @@
     if(target)target.innerHTML=rows.map((item)=>
       '<article class="customer-service-request-card" data-customer-transport-request="'+receiptEscape(item.id)+'"><header><div><strong>'+receiptEscape(item.request_reference)+'</strong><small>'+receiptEscape(customerOrderFormatDate(item.created_at))+' · '+receiptEscape(String(item.service_type||'Transport').replaceAll('_',' '))+'</small></div><b>'+receiptEscape(transportRequestStatusText(item.request_status))+'</b></header>'+
       '<div class="customer-service-request-meta"><div><small>PROVIDER</small><strong>'+receiptEscape(item.assigned_provider_name||item.requested_provider_name||'Waiting for Admin')+'</strong></div><div><small>VEHICLE</small><strong>'+receiptEscape(item.assigned_vehicle_label||item.requested_vehicle_label||'To be assigned')+'</strong></div><div><small>ROUTE</small><strong>'+receiptEscape(item.pickup_location)+' → '+receiptEscape(item.destination_location)+'</strong></div></div>'+
+      (item.distance_km!=null?'<p><strong>Approx. distance:</strong> '+receiptEscape(Number(item.distance_km).toLocaleString('en-KE',{maximumFractionDigits:1}))+' km'+(item.distance_guidance_amount_kes!=null?' · <strong>Mode base guide:</strong> '+money(item.distance_guidance_amount_kes)+' (guidance only)':'')+'. The provider’s quoted price remains the actual charge for approval.</p>':'')+
       '<small><strong>Preferred schedule:</strong> '+receiptEscape((item.preferred_date||'Flexible date')+(item.preferred_time?' · '+String(item.preferred_time).slice(0,5):''))+'</small>'+
       (item.assigned_provider_phone?'<small><strong>Provider phone:</strong> '+receiptEscape(item.assigned_provider_phone)+'</small>':'')+
       (item.provider_quote_kes!=null?'<div class="customer-service-request-meta transport-customer-quote"><div><small>TRANSPORT COST</small><strong>'+money(item.provider_quote_kes)+'</strong></div><div><small>LEOGO SERVICE FEE</small><strong>'+money(item.quote_customer_service_fee_kes||0)+' ('+receiptEscape(item.quote_customer_service_fee_percent||0)+'%)</strong></div><div><small>TOTAL TO CUSTOMER</small><strong>'+money(item.quote_customer_total_kes||0)+'</strong></div></div>':'')+
