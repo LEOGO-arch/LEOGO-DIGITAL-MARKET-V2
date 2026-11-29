@@ -2046,6 +2046,7 @@
     const renderStaffCards=(items)=>items.map((staff)=>{
       const permissions=Array.isArray(staff.permissions)?staff.permissions:[];
       const isOwner=staff.role_code==='super_admin';
+      const isDeleted=staff.status==='deleted';
       const riderMeta=staff.account_kind==='rider'
         ? '<div class="staff-card-meta"><span><small>Vehicle</small><strong>'+escapeHtml(staff.vehicle_type||'Not set')+(staff.vehicle_registration?' · '+escapeHtml(staff.vehicle_registration):'')+'</strong></span><span><small>Availability</small><strong>'+escapeHtml(String(staff.availability_status||'available').replaceAll('_',' '))+'</strong></span></div>'
         : '<div class="staff-card-permissions"><small>'+permissions.length+' permission'+(permissions.length===1?'':'s')+'</small><span>'+permissions.slice(0,4).map((permission)=>'<b>'+escapeHtml(permission)+'</b>').join('')+(permissions.length>4?'<b>+'+(permissions.length-4)+' more</b>':'')+'</span></div>';
@@ -2060,8 +2061,10 @@
           '<div class="staff-directory-actions">'+
             (isOwner
               ?'<span class="staff-owner-protected">🔒 Owner account protected</span>'
-              :'<button type="button" data-manage-staff="'+escapeHtml(staff.user_id)+'" data-staff-kind="'+escapeHtml(staff.account_kind)+'">Manage Access</button>'+
-               '<button type="button" data-send-staff-access="'+escapeHtml(staff.user_id)+'" data-staff-email="'+escapeHtml(staff.email||'')+'">Send Access Email</button>'+(isSuperAdmin()?'<div class="staff-link-recovery-card" style="margin-top:10px;padding:10px 12px;border:1px solid #f1c58e;border-radius:10px;background:#fff8ef;display:grid;gap:7px"><small style="font-weight:700;color:#71440d">Activation email not received?</small><button type="button" data-copy-staff-link="'+escapeHtml(staff.user_id)+'" data-staff-email="'+escapeHtml(staff.email||'')+'">Link not received? Copy &amp; send</button><small style="color:#6b7280">Creates a fresh activation link matching the staff invitation email. Send it privately to this staff member.</small></div>':'') )+
+              :isDeleted
+                ?'<span class="staff-owner-protected">Account deleted · access removed</span>'
+                :'<button type="button" data-manage-staff="'+escapeHtml(staff.user_id)+'" data-staff-kind="'+escapeHtml(staff.account_kind)+'">Manage Access</button>'+
+                 '<button type="button" data-send-staff-access="'+escapeHtml(staff.user_id)+'" data-staff-email="'+escapeHtml(staff.email||'')+'">Send Access Email</button>'+(isSuperAdmin()?'<div class="staff-link-recovery-card" style="margin-top:10px;padding:10px 12px;border:1px solid #f1c58e;border-radius:10px;background:#fff8ef;display:grid;gap:7px"><small style="font-weight:700;color:#71440d">Activation email not received?</small><button type="button" data-copy-staff-link="'+escapeHtml(staff.user_id)+'" data-staff-email="'+escapeHtml(staff.email||'')+'">Link not received? Copy &amp; send</button><small style="color:#6b7280">Creates a fresh activation link matching the staff invitation email. Send it privately to this staff member.</small></div>':'')+(isSuperAdmin()?'<button type="button" class="danger-button" data-delete-staff="'+escapeHtml(staff.user_id)+'" data-staff-kind="'+escapeHtml(staff.account_kind)+'">Delete Staff Account</button>':'') )+
           '</div>'+
         '</div>'+
       '</article>';
@@ -2092,6 +2095,35 @@
 
     Array.from(list.querySelectorAll('[data-manage-staff]')).forEach((button)=>button.addEventListener('click',()=>{
       openStaffEditor(button.dataset.manageStaff,button.dataset.staffKind);
+    }));
+    Array.from(list.querySelectorAll('[data-delete-staff]')).forEach((button)=>button.addEventListener('click',async()=>{
+      if(!isSuperAdmin()){
+        globalStatus('Super Admin access required to delete a staff account.','error');
+        return;
+      }
+      const userId=(button.dataset.deleteStaff||'').trim();
+      const kind=(button.dataset.staffKind||'').trim();
+      const staff=state.staffDirectory.find((item)=>item.user_id===userId&&item.account_kind===kind);
+      if(!staff||staff.role_code==='super_admin'||staff.status==='deleted'){
+        globalStatus('This staff account cannot be deleted from this screen.','error');
+        return;
+      }
+      const name=staff.display_name||staff.email||'this staff member';
+      if(!window.confirm('Delete '+name+'? Their account access will be removed and they will be signed out. Their past operational and audit records will be kept.'))return;
+      const original=button.textContent;
+      button.disabled=true;
+      button.textContent='Deleting…';
+      try{
+        const {error}=await db.rpc('admin_delete_staff_account',{p_user_id:userId,p_account_kind:kind});
+        if(error)throw error;
+        if(state.activeStaff?.user_id===userId)state.activeStaff=null;
+        await Promise.all([loadStaffManagement(),loadDeliveryOps(),loadAuditLog()]);
+        globalStatus('Staff account deleted. Access removed; historical records retained.','success');
+      }catch(error){
+        globalStatus('Staff account could not be deleted: '+friendlyError(error),'error');
+        button.disabled=false;
+        button.textContent=original;
+      }
     }));
     Array.from(list.querySelectorAll('[data-copy-staff-link]')).forEach((button)=>button.addEventListener('click',async()=>{
       if(!isSuperAdmin()){
