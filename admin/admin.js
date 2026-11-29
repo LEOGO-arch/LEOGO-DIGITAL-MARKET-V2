@@ -2064,7 +2064,7 @@
               :isDeleted
                 ?'<span class="staff-owner-protected">Account deleted · access removed</span>'
                 :'<button type="button" data-manage-staff="'+escapeHtml(staff.user_id)+'" data-staff-kind="'+escapeHtml(staff.account_kind)+'">Manage Access</button>'+
-                 '<button type="button" data-send-staff-access="'+escapeHtml(staff.user_id)+'" data-staff-email="'+escapeHtml(staff.email||'')+'">Send Access Email</button>'+(isSuperAdmin()?'<div class="staff-link-recovery-card" style="margin-top:10px;padding:10px 12px;border:1px solid #f1c58e;border-radius:10px;background:#fff8ef;display:grid;gap:7px"><small style="font-weight:700;color:#71440d">Activation email not received?</small><button type="button" data-copy-staff-link="'+escapeHtml(staff.user_id)+'" data-staff-email="'+escapeHtml(staff.email||'')+'">Link not received? Copy &amp; send</button><small style="color:#6b7280">Creates a fresh activation link matching the staff invitation email. Send it privately to this staff member.</small></div>':'')+(isSuperAdmin()?'<button type="button" class="danger-button" data-delete-staff="'+escapeHtml(staff.user_id)+'" data-staff-kind="'+escapeHtml(staff.account_kind)+'">Delete Staff Account</button>':'') )+
+                 '<button type="button" data-send-staff-access="'+escapeHtml(staff.user_id)+'" data-staff-email="'+escapeHtml(staff.email||'')+'">Send Access Email</button>'+(isSuperAdmin()?'<button type="button" data-staff-status="'+escapeHtml(staff.user_id)+'" data-staff-kind="'+escapeHtml(staff.account_kind)+'" data-next-status="'+(staff.status==='suspended'?'active':'suspended')+'">'+(staff.status==='suspended'?'Reactivate Access':'Suspend Access')+'</button>':'')+(isSuperAdmin()?'<div class="staff-link-recovery-card" style="margin-top:10px;padding:10px 12px;border:1px solid #f1c58e;border-radius:10px;background:#fff8ef;display:grid;gap:7px"><small style="font-weight:700;color:#71440d">Activation email not received?</small><button type="button" data-copy-staff-link="'+escapeHtml(staff.user_id)+'" data-staff-email="'+escapeHtml(staff.email||'')+'">Link not received? Copy &amp; send</button><small style="color:#6b7280">Creates a fresh activation link matching the staff invitation email. Send it privately to this staff member.</small></div>':'')+(isSuperAdmin()?'<button type="button" class="danger-button" data-delete-staff="'+escapeHtml(staff.user_id)+'" data-staff-kind="'+escapeHtml(staff.account_kind)+'">Delete Staff Account</button>':'') )+
           '</div>'+
         '</div>'+
       '</article>';
@@ -2095,6 +2095,54 @@
 
     Array.from(list.querySelectorAll('[data-manage-staff]')).forEach((button)=>button.addEventListener('click',()=>{
       openStaffEditor(button.dataset.manageStaff,button.dataset.staffKind);
+    }));
+    Array.from(list.querySelectorAll('[data-staff-status]')).forEach((button)=>button.addEventListener('click',async()=>{
+      if(!isSuperAdmin()){
+        globalStatus('Super Admin access required to suspend or reactivate a staff account.','error');
+        return;
+      }
+      const userId=(button.dataset.staffStatus||'').trim();
+      const kind=(button.dataset.staffKind||'').trim();
+      const nextStatus=(button.dataset.nextStatus||'').trim();
+      const staff=state.staffDirectory.find((item)=>item.user_id===userId&&item.account_kind===kind);
+      if(!staff||staff.role_code==='super_admin'||staff.status==='deleted'||!['active','suspended'].includes(nextStatus)){
+        globalStatus('This staff account cannot be changed from this screen.','error');
+        return;
+      }
+      const name=staff.display_name||staff.email||'this staff member';
+      const action=nextStatus==='suspended'?'Suspend access for ':'Reactivate access for ';
+      if(!window.confirm(action+name+'? '+(nextStatus==='suspended'?'They will no longer be able to access LEOGO staff systems.':'They will be able to sign in again.')))return;
+      const original=button.textContent;
+      button.disabled=true;
+      button.textContent=nextStatus==='suspended'?'Suspending…':'Reactivating…';
+      try{
+        const rider=kind==='rider';
+        const {error}=await db.rpc('admin_update_staff_access_v2',{
+          p_user_id:userId,
+          p_account_kind:kind,
+          p_display_name:staff.display_name||'',
+          p_phone:staff.phone||null,
+          p_department:rider?null:(staff.department||null),
+          p_job_title:rider?null:(staff.job_title||null),
+          p_role_code:rider?null:(staff.role_code||'read_only'),
+          p_status:nextStatus,
+          p_permissions:rider?[]:(Array.isArray(staff.permissions)?staff.permissions:[]),
+          p_vehicle_type:rider?(staff.vehicle_type||null):null,
+          p_vehicle_registration:rider?(staff.vehicle_registration||null):null,
+          p_id_number:rider?(staff.id_number||null):null,
+          p_license_number:rider?(staff.license_number||null):null,
+          p_availability_status:rider?(nextStatus==='suspended'?'off_duty':(staff.availability_status||'off_duty')):null,
+          p_county_code:staff.county_code||null,
+          p_sub_county_code:staff.sub_county_code||null
+        });
+        if(error)throw error;
+        await Promise.all([loadStaffManagement(),loadDeliveryOps(),loadAuditLog()]);
+        globalStatus(nextStatus==='suspended'?'Staff access suspended. The audit history is retained.':'Staff access reactivated.','success');
+      }catch(error){
+        globalStatus('Staff access could not be updated: '+friendlyError(error),'error');
+        button.disabled=false;
+        button.textContent=original;
+      }
     }));
     Array.from(list.querySelectorAll('[data-delete-staff]')).forEach((button)=>button.addEventListener('click',async()=>{
       if(!isSuperAdmin()){
