@@ -306,7 +306,7 @@ begin
   values((select auth.uid()),case when v_before is null then 'sorting.center.created' else 'sorting.center.updated' end,'sorting_center',v_row.id::text,v_before,to_jsonb(v_row),jsonb_build_object('center_code',v_row.center_code));
   return v_row;
 end
-$function$
+$function$;
 
 
 CREATE OR REPLACE FUNCTION public.customer_create_marketplace_order(p_items jsonb, p_receiver_name text, p_contact_number text, p_delivery_zone text, p_county text DEFAULT NULL::text, p_sub_county text DEFAULT NULL::text, p_estate text DEFAULT NULL::text, p_landmark text DEFAULT NULL::text, p_location_link text DEFAULT NULL::text, p_pickup_station_id uuid DEFAULT NULL::uuid, p_payment_method text DEFAULT NULL::text, p_payment_message text DEFAULT NULL::text)
@@ -639,7 +639,7 @@ begin
     'grand_total_kes',v_total,
     'payment_status',v_payment_status
   );
-end $function$
+end $function$;
 
 
 revoke all on function public.customer_marketplace_delivery_distance_quote(text,text,text,text) from public,anon;
