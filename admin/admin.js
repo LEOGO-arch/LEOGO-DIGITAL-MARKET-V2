@@ -2109,7 +2109,7 @@
         return;
       }
       const name=staff.display_name||staff.email||'this staff member';
-      if(!window.confirm('Delete '+name+'? Their account access will be removed and they will be signed out. Their past operational and audit records will be kept.'))return;
+      if(!window.confirm('Delete '+name+'? Their account access will be revoked. Their past operational and audit records will be kept.'))return;
       const original=button.textContent;
       button.disabled=true;
       button.textContent='Deleting…';
