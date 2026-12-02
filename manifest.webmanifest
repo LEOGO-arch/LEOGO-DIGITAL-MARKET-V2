@@ -1,0 +1,25 @@
+{
+  "name": "LEOGO Digital Market",
+  "short_name": "LEOGO",
+  "description": "Shop local products and services across Kenya with LEOGO Digital Market.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#ffffff",
+  "theme_color": "#07152f",
+  "icons": [
+    {
+      "src": "/assets/images/leogo-official-logo.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/images/leogo-official-logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}
