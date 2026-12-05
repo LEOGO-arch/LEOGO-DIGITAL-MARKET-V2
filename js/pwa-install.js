@@ -5,6 +5,11 @@
   let installPrompt = null;
   let banner = null;
   let help = null;
+  let manual = null;
+  let installed = false;
+  const ua = navigator.userAgent;
+  const isEmbedded = () => /FBAN|FBAV|FB_IAB|Instagram|TikTok|musical\.ly|Bytedance|Snapchat|; wv\)/i.test(ua);
+  const isSafari = () => /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|Chrome|Chromium/i.test(ua) && !isEmbedded();
 
   const isStandalone = () =>
     window.matchMedia("(display-mode: standalone)").matches ||
@@ -31,17 +36,7 @@
     banner.innerHTML = '<div class="leogo-install-copy"><strong>Install LEOGO</strong><span>Get quick access from your home screen.</span></div><div class="leogo-install-actions"><button class="leogo-install-button" type="button">Install</button><button class="leogo-install-close" type="button" aria-label="Dismiss install suggestion">×</button></div>';
     document.body.appendChild(banner);
     banner.querySelector(".leogo-install-close").addEventListener("click", dismiss);
-    banner.querySelector(".leogo-install-button").addEventListener("click", async () => {
-      if (isIOS()) {
-        showIOSHelp();
-        return;
-      }
-      if (!installPrompt) return;
-      installPrompt.prompt();
-      try { await installPrompt.userChoice; } catch (_) {}
-      installPrompt = null;
-      hideBanner();
-    });
+    banner.querySelector(".leogo-install-button").addEventListener("click", requestInstall);
 
     help = document.createElement("div");
     help.className = "leogo-install-help";
@@ -56,8 +51,8 @@
   }
 
   function showBanner() {
-    if (isStandalone() || wasDismissedRecently()) return;
-    if (!installPrompt && !isIOS()) return;
+    if (installed || isStandalone() || wasDismissedRecently() || isEmbedded()) return;
+    if (!installPrompt && !(isIOS() && isSafari())) return;
     buildPrompt();
     banner.hidden = false;
   }
@@ -71,9 +66,44 @@
     hideBanner();
   }
 
-  function showIOSHelp() {
-    if (help) help.hidden = false;
+  function showHelp() {
+    buildPrompt();
+    const card = help.querySelector(".leogo-install-help-card");
+    const instructions = isEmbedded() || (isIOS() && !isSafari())
+      ? "Open leogo.co.ke directly in Safari on iPhone or Chrome on Android, then use the browser menu to install LEOGO."
+      : isIOS()
+      ? "Tap Share, choose Add to Home Screen (scroll down if needed), enable Open as Web App if offered, then tap Add."
+      : "Open your browser menu and choose Install app or Add to Home screen if available. If missing, try Chrome and revisit LEOGO.";
+    card.querySelector("p").textContent = instructions;
+    card.querySelector("ol").hidden = true;
+    help.hidden = false;
+    card.querySelector(".leogo-install-help-close").focus();
   }
+
+  async function requestInstall() {
+    if (installed || isStandalone()) return;
+    if (!installPrompt || isIOS() || isEmbedded()) { showHelp(); return; }
+    const prompt = installPrompt;
+    installPrompt = null;
+    try {
+      await prompt.prompt();
+      await prompt.userChoice;
+    } catch (_) { showHelp(); }
+    hideBanner();
+  }
+
+  function addManualOption() {
+    if (installed || isStandalone() || manual) return;
+    const footer = document.querySelector(".site-footer");
+    if (!footer) return;
+    manual = document.createElement("button");
+    manual.type = "button";
+    manual.className = "leogo-install-button";
+    manual.textContent = "Install LEOGO";
+    manual.addEventListener("click", requestInstall);
+    footer.appendChild(manual);
+  }
+  addManualOption();
 
   window.addEventListener("beforeinstallprompt", event => {
     event.preventDefault();
@@ -84,11 +114,15 @@
   });
 
   window.addEventListener("appinstalled", () => {
+    installed = true;
+    installPrompt = null;
+    if (manual) manual.hidden = true;
+    if (help) help.hidden = true;
     hideBanner();
     try { localStorage.removeItem(DISMISSED_KEY); } catch (_) {}
   });
 
-  if (isIOS() && !isStandalone() && !wasDismissedRecently()) {
+  if (isIOS() && isSafari() && !isStandalone() && !wasDismissedRecently()) {
     window.setTimeout(showBanner, 6500);
   }
 
