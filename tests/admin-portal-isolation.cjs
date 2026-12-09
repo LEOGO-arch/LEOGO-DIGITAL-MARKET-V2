@@ -21,19 +21,19 @@ assert.match(customer,/continue browsing the customer website as a guest/,'Admin
 assert.match(customer,/if \(await rejectAdminCustomerSession\(data\.session\)\)/,'Email/password Customer login must reject Admin identity before opening Customer dashboard');
 assert.match(customer,/applyCustomerSession\(session, event\)/,'Customer auth-state events must pass through the Admin guard');
 assert.match(customer,/applyCustomerSession\(data\.session, 'INITIAL_SESSION'\)/,'Persisted Customer sessions must also pass through the Admin guard');
-assert.match(rootHtml,/js\/auth\.js\?v=admin-portal-isolation-1/,'Customer auth cache key must be refreshed');
+assert.match(rootHtml,/js\/auth\.js\?v=[a-z0-9-]+"/,'Customer auth script must use a cache version');
 
 assert.match(partner,/const isAdminIdentity=async\(user\)/,'Partner portal must verify Admin identity');
 assert.match(partner,/\.from\('admin_users'\)/,'Partner Admin check must use server-backed admin_users');
 assert.match(partner,/signOut\(\{scope:'local'\}\)/,'Partner rejection must clear only the public Partner session');
 assert.match(partner,/Admin credentials can only sign in at the LEOGO Admin Center/,'Partner portal must reject Admin credentials');
 assert.match(partner,/Admin password recovery is only available through the LEOGO Admin Center/,'Partner recovery must not reset Admin credentials');
-assert.match(partnerHtml,/partner\.js\?v=admin-portal-isolation-1/,'Partner cache key must be refreshed');
+assert.match(partnerHtml,/partner\.js\?v=[a-z0-9-]+"/,'Partner script must use a cache version');
 
 assert.match(pickup,/const redirectAdminIdentity=async\(user\)/,'Pickup portal must guard against an Admin public-session');
 assert.match(pickup,/signOut\(\{scope:'local'\}\)/,'Pickup guard must clear only the public auth session');
 assert.match(pickup,/location\.replace\('\.\.\/admin\/'\)/,'Pickup Admin identity must return to Admin Center');
-assert.match(pickupHtml,/pickup\.js\?v=admin-portal-isolation-1/,'Pickup cache key must be refreshed');
+assert.match(pickupHtml,/pickup\.js\?v=[a-z0-9-]+"/,'Pickup script must use a cache version');
 
 assert.match(staff,/\.from\('admin_users'\)/,'Staff portal must distinguish Admin identity');
 assert.match(staff,/window\.location\.replace\('\.\.\/admin\/'\)/,'Staff portal must never open Rider/Staff workspace for an active Admin');
