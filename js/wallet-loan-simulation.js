@@ -1,0 +1,216 @@
+(() => {
+  'use strict';
+
+  const admin = Boolean(window.leogoAdminDb);
+  const client = admin ? window.leogoAdminDb : window.leogoAuth?.client;
+  if (!client) return;
+  const products = {
+    master: 'Master terms', savings_history: 'Saving-History Loan',
+    asset_secured: 'Asset Loan', rent_advance: 'Rent Advance Loan'
+  };
+  let panel, status, records, terms;
+  let revision = 0;
+  const repaymentIds = new Map();
+
+  const make = (tag, text) => {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const money = value => new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES' }).format(value);
+  const when = value => new Intl.DateTimeFormat('en-KE', {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Nairobi'
+  }).format(new Date(value));
+  async function rpc(name, args) {
+    const { data, error } = await client.rpc(name, args);
+    if (error) throw new Error(error.message);
+    return data;
+  }
+  function action(label, work) {
+    const button = make('button', label);
+    button.type = 'button';
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      status.textContent = '';
+      try { await work(); } catch (error) { status.textContent = error.message; }
+      finally { button.disabled = false; }
+    });
+    return button;
+  }
+  function documentLines(record) {
+    const s = record.snapshot;
+    const lines = [
+      'LEOGO Digital Market | Loan simulation',
+      'For testing only. No real funds, legal loan or repayment obligation.',
+      'Reference: ' + s.loan_reference,
+      'Product: ' + (products[s.loan_type] || s.loan_type),
+      'Customer: ' + s.customer_name,
+      'Contact: ' + s.customer_phone,
+      'ID: ' + s.identity_type + ' / ' + s.identity_number,
+      'Principal: ' + money(s.principal_kes),
+      'Interest: ' + s.interest_percent + '% (' + s.interest_method + ') / ' + money(s.interest_kes),
+      'Processing fee: ' + money(s.processing_fee_kes),
+      'Simulated net disbursement: ' + money(s.simulated_net_disbursement_kes),
+      'Total repayment: ' + money(s.total_due_kes),
+      'Term: ' + s.term_days + ' days; grace period: ' + s.grace_days + ' days',
+      'Configured overdue penalty: ' + s.overdue_penalty_percent + '%',
+      'Approved: ' + when(s.approved_at) + ' / reviewer ' + s.approved_by,
+      'Accepted: ' + (record.decided_at && record.decision === 'accepted' ? when(record.decided_at) : 'Pending'),
+      'Repayment due: ' + (record.due_date || 'Calculated when the simulation starts')
+    ];
+    if (s.collateral) lines.push('Collateral: ' + s.collateral.asset_name + ' / ' + money(s.collateral.inspection_value_kes));
+    for (const section of [s.master_terms, s.product_terms]) {
+      if (section) lines.push('', 'Terms version ' + section.version, section.body);
+    }
+    return lines;
+  }
+  function download(record) {
+    const Pdf = window.jspdf?.jsPDF;
+    if (!Pdf) throw new Error('The PDF component could not load.');
+    const pdf = new Pdf();
+    pdf.setFontSize(10);
+    let y = 16;
+    for (const paragraph of documentLines(record)) {
+      for (const line of pdf.splitTextToSize(paragraph, 176)) {
+        if (y > 280) { pdf.addPage(); y = 16; }
+        pdf.text(line, 16, y);
+        y += 5;
+      }
+    }
+    pdf.save(record.snapshot.loan_reference + '-simulation.pdf');
+  }
+  function addRecord(record) {
+    const card = make('article');
+    card.className = 'loan-v1-empty';
+    const details = make('details');
+    details.append(make('summary', record.snapshot.loan_reference + ' · ' + (record.decision || 'Awaiting decision')));
+    const body = make('div');
+    body.style.whiteSpace = 'pre-wrap';
+    body.textContent = documentLines(record).join('\n');
+    details.append(body);
+    card.append(details);
+    if (record.decision === 'accepted') card.append(action('Download simulation agreement PDF', () => download(record)));
+    if (admin && record.decision === 'accepted' && !record.started_at) {
+      card.append(action('Authorize simulation', async () => {
+        await rpc('admin_start_wallet_loan_simulation', { p_offer_id: record.id });
+        await load();
+      }));
+    }
+    if (!admin && !record.decision && Date.parse(record.expires_at) > Date.now()) {
+      for (const decision of ['accepted', 'declined']) {
+        card.append(action(decision === 'accepted' ? 'Accept simulation offer' : 'Decline simulation offer', async () => {
+          details.open = true;
+          if (!window.confirm(decision === 'accepted' ? 'Accept this test-only offer? No funds or repayment obligation will be created.' : 'Decline this simulation offer?')) return;
+          await rpc('customer_decide_wallet_loan_simulation_offer', { p_offer_id: record.id, p_decision: decision });
+          await load();
+        }));
+      }
+    }
+    if (record.started_at) {
+      card.append(make('p', 'Simulation outstanding: ' + money(record.remaining_kes)));
+      if (!admin && record.remaining_kes > 0) {
+        const input = make('input');
+        input.type = 'number';
+        input.min = '0.01';
+        input.step = '0.01';
+        input.max = String(record.remaining_kes);
+        input.setAttribute('aria-label', 'Simulated repayment amount in Kenya shillings');
+        card.append(input, action('Record simulated repayment', async () => {
+          if (!input.value || !input.checkValidity()) throw new Error('Enter an amount within the remaining simulation balance.');
+          const amount = Number(input.value);
+          const pending = repaymentIds.get(record.id);
+          if (pending && pending.amount !== amount) throw new Error('Retry the previous amount before entering a new repayment.');
+          const id = pending?.id || crypto.randomUUID();
+          repaymentIds.set(record.id, { id, amount });
+          await rpc('customer_record_wallet_loan_simulation_repayment', { p_offer_id: record.id, p_event_id: id, p_amount: amount });
+          repaymentIds.delete(record.id);
+          await load();
+        }));
+      }
+    }
+    records.append(card);
+  }
+  function addTerms(row) {
+    const item = make('details');
+    item.append(make('summary', (products[row.product] || row.product) + ' · ' + row.version));
+    const body = make('p', row.body);
+    body.style.whiteSpace = 'pre-wrap';
+    item.append(body);
+    terms.append(item);
+  }
+  function editor() {
+    const form = make('form');
+    const product = make('select');
+    product.setAttribute('aria-label', 'Agreement product');
+    for (const [key, label] of Object.entries(products)) {
+      const option = make('option', label);
+      option.value = key;
+      product.append(option);
+    }
+    const version = make('input');
+    version.placeholder = 'Agreement version';
+    version.setAttribute('aria-label', 'Agreement version');
+    version.required = true;
+    const body = make('textarea');
+    body.placeholder = 'Simulation terms';
+    body.setAttribute('aria-label', 'Simulation terms');
+    body.rows = 8;
+    body.required = true;
+    form.addEventListener('submit', event => event.preventDefault());
+    form.append(product, version, body);
+    for (const publish of [false, true]) {
+      form.append(action(publish ? 'Publish simulation terms' : 'Save draft', async () => {
+        if (!form.reportValidity()) return;
+        if (publish && !window.confirm('Publish this version for new simulation offers?')) return;
+        await rpc('admin_save_loan_simulation_terms', {
+          p_product: product.value, p_version: version.value, p_body: body.value, p_publish: publish
+        });
+        await load();
+      }));
+    }
+    return form;
+  }
+  async function load() {
+    if (!panel) return;
+    const current = ++revision;
+    const { data } = await client.auth.getSession();
+    if (current !== revision) return;
+    records.replaceChildren();
+    terms.replaceChildren();
+    status.textContent = '';
+    if (!data?.session) return;
+    try {
+      const result = admin ? await rpc('admin_list_loan_simulation_agreements') : {
+        offers: await rpc('customer_list_wallet_loan_simulation_offers'),
+        terms: await rpc('get_loan_simulation_terms')
+      };
+      if (current !== revision) return;
+      for (const row of result.terms || []) addTerms(row);
+      for (const row of result.offers || []) addRecord(row);
+      if (!records.childElementCount) records.append(make('p', 'No simulation offers yet.'));
+    } catch (error) {
+      if (current === revision) status.textContent = error.message;
+    }
+  }
+  const anchor = document.querySelector(admin ? '#adminLoanModule' : '#walletLoanPortfolio');
+  if (!anchor) return;
+  panel = make('section');
+  panel.className = 'loan-v1-customer';
+  status = make('p');
+  status.setAttribute('role', 'status');
+  records = make('div');
+  terms = make('div');
+  panel.append(make('h4', 'Loan Agreement Simulation'), make('p', 'Test only. No actual funds are disbursed.'),
+    action('Refresh simulation records', load), status, terms);
+  if (admin) panel.append(editor());
+  panel.append(records);
+  anchor.insertAdjacentElement('afterend', panel);
+  client.auth.onAuthStateChange(() => {
+    revision++;
+    records.replaceChildren();
+    terms.replaceChildren();
+    status.textContent = '';
+    setTimeout(load, 0);
+  });
+  load();
+})();
