@@ -106,6 +106,12 @@
         }));
       }
     }
+    if (admin && record.snapshot.loan_type === 'asset_secured' && record.started_at && record.remaining_kes === 0) {
+      card.append(action('Authorize simulated collateral clearance', async () => {
+        const time = await rpc('admin_authorize_simulated_loan_asset_clearance', { p_offer_id: record.id });
+        status.textContent = 'Simulated clearance recorded ' + when(time) + '. Physical custody is unchanged.';
+      }));
+    }
     if (record.started_at) {
       card.append(make('p', 'Simulation outstanding: ' + money(record.remaining_kes)));
       if (!admin && record.remaining_kes > 0) {
@@ -192,6 +198,34 @@
       if (current === revision) status.textContent = error.message;
     }
   }
+  function rentOfferEditor() {
+    const details = make('details');
+    details.append(make('summary', 'Issue a Rent Advance simulation offer (staging only)'));
+    const form = make('form');
+    const fields = ['Rent plan ID', 'Simulation principal (KSh)', 'Repayment period (days)', 'Eligibility assessment'];
+    const inputs = fields.map(label => {
+      const field = make('input');
+      field.placeholder = label;
+      field.setAttribute('aria-label', label);
+      field.required = true;
+      form.append(field);
+      return field;
+    });
+    form.addEventListener('submit', event => event.preventDefault());
+    form.append(action('Issue test offer', async () => {
+      if (!form.reportValidity()) return;
+      await rpc('rent_admin_issue_advance_simulation_offer', {
+        p_application: inputs[0].value.trim(),
+        p_amount: Number(inputs[1].value),
+        p_term_days: Number(inputs[2].value),
+        p_note: inputs[3].value.trim()
+      });
+      form.reset();
+      await load();
+    }));
+    details.append(form);
+    return details;
+  }
   const anchor = document.querySelector(admin ? '#adminLoanModule' : '#walletLoanPortfolio');
   if (!anchor) return;
   panel = make('section');
@@ -202,7 +236,7 @@
   terms = make('div');
   panel.append(make('h4', 'Loan Agreement Simulation'), make('p', 'Test only. No actual funds are disbursed.'),
     action('Refresh simulation records', load), status, terms);
-  if (admin) panel.append(editor());
+  if (admin) panel.append(editor(), rentOfferEditor());
   panel.append(records);
   anchor.insertAdjacentElement('afterend', panel);
   client.auth.onAuthStateChange(() => {
