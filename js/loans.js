@@ -329,6 +329,9 @@ async function submitRepayment(event){
  form.reset();await load(user);
 }
 function init(){
+ const simulation=document.createElement('script');
+ simulation.src='js/wallet-loan-simulation.js?v=1';
+ document.head.appendChild(simulation);
  loadStyle();ensureUI();load();
  const badge=$('#walletLoanEligibility');
  if(badge&&window.MutationObserver){new MutationObserver(()=>syncEligibilityBadge()).observe(badge,{childList:true,characterData:true,subtree:true});}
