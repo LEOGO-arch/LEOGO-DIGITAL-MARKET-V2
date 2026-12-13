@@ -58,6 +58,10 @@ function reason(e){
 }
 function currentLoanType(){return $('#walletLoanType')?.value||'savings_history';}
 function canApply(){
+ // Draft agreement physical preview must not submit real applications until server-side offer acceptance is released.
+ return false;
+}
+function legacyEligibilityPreview(){
  const e=overview?.eligibility||{},s=overview?.settings||{},type=currentLoanType();
  if(e.has_active_loan||e.has_open_application)return false;
  if(type==='asset_secured')return Boolean(s.asset_applications_enabled);
@@ -185,7 +189,7 @@ function render(){
  const max=asset?Number(s.asset_max_loan_amount_kes||0):Number(e.max_eligible_amount_kes||0);
  if(amount)amount.max=String(Math.max(1,max||1));
  const allowed=canApply();
- if(button){button.disabled=!allowed;button.textContent=allowed?(asset?'Submit Asset Loan Application':'Submit Saving-History Loan Application'):'Not Eligible / Applications Closed';}
+ if(button){button.disabled=!allowed;button.textContent=allowed?(asset?'Submit Asset Loan Application':'Submit Saving-History Loan Application'):'Loan applications closed — agreement preview only';}
  const terms=$('#walletLoanTermsPreview');
  if(terms){
    if(asset){
@@ -261,8 +265,7 @@ async function submitApplication(event){
  const form=event.currentTarget;if(!user||!form.reportValidity())return;
  const type=currentLoanType(),e=overview?.eligibility||{},s=overview?.settings||{};
  if(!canApply()){
-   setStatus(type==='asset_secured'?(s.asset_applications_enabled?'You cannot apply while another loan/application is active.':'Asset Loan applications are currently closed.'):reason(e),'error');
-   return;
+   setStatus('Loan applications are disabled during agreement preview testing.','error');return;
  }
  const amount=Number($('#walletLoanAmount')?.value||0),purpose=$('#walletLoanPurpose')?.value.trim(),consent=$('#walletLoanConsent')?.checked,term=Number($('#walletLoanTerm')?.value||0);
  if(!consent){setStatus('Accept the loan review and repayment conditions before submitting.','error');return;}
