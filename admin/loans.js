@@ -157,6 +157,9 @@ async function reviewRepayment(e){
  if(error){alert(error.message);b.disabled=false;return;}await loadAll();
 }
 function init(){
+ const simulation=document.createElement('script');
+ simulation.src='../js/wallet-loan-simulation.js?v=1';
+ document.head.appendChild(simulation);
  loadStyle();ensureUI();
  client.auth.getSession().then(({data})=>{if(data?.session?.user)loadAll();});
  client.auth.onAuthStateChange((_event,session)=>{if(session?.user)setTimeout(loadAll,50);});
