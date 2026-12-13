@@ -99,6 +99,35 @@ function ensureUI(){
    const panel=document.createElement('section');panel.id='walletLoanPortfolio';panel.className='loan-v1-customer';panel.innerHTML='<div class="loan-v1-head"><div><span>LOAN ACCOUNT</span><h4>My Loans & Repayments</h4><p>Approved loans are credited to your LEOGO Wallet. Asset Loans also show the custody status of the held item.</p></div><button id="refreshWalletLoans" type="button">Refresh</button></div><div id="walletLoanPortfolioBody" class="loan-v1-list"><div class="loan-v1-empty">Sign in to view your loan account.</div></div>';
    form.insertAdjacentElement('afterend',panel);
  }
+ if(!$('#walletLoanAgreementForm')){
+   const section=document.createElement('section');section.id='walletLoanAgreementForm';section.className='loan-v2-section';
+   section.innerHTML='<h4>LEOGO Loan Terms & Agreement — V1.0</h4><p>Development form only. This is an application acknowledgement, not an approved offer or a binding loan.</p><div id="walletLoanAgreementAmounts" aria-live="polite"></div><label><span>Applicant full legal name</span><input id="walletLoanAgreementName" required maxlength="150" autocomplete="name"></label><label class="payment-paid-check"><input id="walletLoanAgreementRead" type="checkbox" required><span>I have read the master agreement and the applicable product schedule. I understand that the final amount and charges require separate acceptance before disbursement.</span></label><button type="button" id="walletLoanAgreementPrint">Print / save draft agreement as PDF</button>';
+   form.appendChild(section);
+   const refreshAgreement=()=>{
+     const type=currentLoanType(),e=overview?.eligibility||{},s=overview?.settings||{},asset=type==='asset_secured';
+     const principal=Number($('#walletLoanAmount')?.value||0),term=Number($('#walletLoanTerm')?.value||0);
+     const rate=asset?s.asset_interest_percent:e.interest_percent;
+     const feeRate=asset?s.asset_processing_fee_percent:e.processing_fee_percent;
+     const known=rate!=null&&feeRate!=null&&Number.isFinite(Number(rate))&&Number.isFinite(Number(feeRate))&&Number.isFinite(principal)&&principal>0;
+     const round=n=>Math.round((n+Number.EPSILON)*100)/100;
+     const interest=known?round(principal*Number(rate)/100):0,fee=known?round(principal*Number(feeRate)/100):0;
+     $('#walletLoanAgreementAmounts').innerHTML='<p><b>'+esc(pretty(type))+'</b></p><p>Requested principal: '+esc(money(principal))+' · Requested term: '+esc(term)+' days</p><p>'+(known?'Indicative interest: '+esc(money(interest))+' ('+esc(rate)+'% flat) · Processing fee: '+esc(money(fee))+' · Indicative total: '+esc(money(round(principal+interest+fee))):'Charges and total pending confirmed terms.')+'</p><small>Taxes, actual dates, default charges and final collateral terms must be disclosed in the final offer.</small>';
+     $('#walletLoanAgreementRead').checked=false;
+   };
+   ['walletLoanType','walletLoanAmount','walletLoanTerm','walletLoanAgreementName'].forEach(id=>$('#'+id)?.addEventListener('input',refreshAgreement));
+   $('#walletLoanAgreementPrint').addEventListener('click',()=>{
+     const name=$('#walletLoanAgreementName').value.trim();if(!name){$('#walletLoanAgreementName').reportValidity();return;}
+     const w=window.open('','_blank');if(!w){setStatus('Allow pop-ups to print your draft agreement.','error');return;}
+     w.opener=null;
+     const terms=$('#walletLoanAgreementDraft').cloneNode(true);terms.open=true;
+     w.document.title='LEOGO Loan Agreement — draft';
+     const h=w.document.createElement('h1');h.textContent='LEOGO DIGITAL MARKET — DRAFT AGREEMENT';w.document.body.append(h);
+     const p=w.document.createElement('p');p.textContent='Applicant: '+name+' | Development copy — not accepted final credit terms';w.document.body.append(p);
+     w.document.body.append(w.document.importNode($('#walletLoanAgreementAmounts'),true),w.document.importNode(terms,true));
+     w.print();
+   });
+   refreshAgreement();
+ }
  if(!form.dataset.loanV2Bound){
    form.dataset.loanV2Bound='1';
    form.addEventListener('submit',submitApplication,true);
@@ -237,6 +266,7 @@ async function submitApplication(event){
  }
  const amount=Number($('#walletLoanAmount')?.value||0),purpose=$('#walletLoanPurpose')?.value.trim(),consent=$('#walletLoanConsent')?.checked,term=Number($('#walletLoanTerm')?.value||0);
  if(!consent){setStatus('Accept the loan review and repayment conditions before submitting.','error');return;}
+ if(!$('#walletLoanAgreementRead')?.checked||!$('#walletLoanAgreementName')?.value.trim()){setStatus('Read and acknowledge the draft loan agreement first.','error');return;}
  const identityType=$('#walletLoanIdentityType')?.value,identityNumber=$('#walletLoanIdentityNumber')?.value.trim();
  const front=$('#walletLoanIdFront')?.files?.[0],back=$('#walletLoanIdBack')?.files?.[0],face=$('#walletLoanPassportPhoto')?.files?.[0];
  const uploads=[];const btn=form.querySelector('button[type="submit"]');if(btn)btn.disabled=true;
