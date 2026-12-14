@@ -73,7 +73,7 @@ end $test$;
 
 
 do $rent$
-declare c uuid; a uuid; app uuid; offer uuid; s1 uuid; s2 uuid;
+declare c uuid; a uuid; app uuid; offer uuid; request_id uuid; s1 uuid; s2 uuid; other_customer uuid;
 begin
  select id into strict c from auth.users where email='leogo-qa-customer-a-1209@example.invalid';
  select user_id into strict a from public.admin_users where role='super_admin' and status='active' limit 1;
@@ -97,7 +97,25 @@ begin
  insert into public.rent_payment_schedule(application_id,sequence_no,category,due_on,amount) values(app,2,'rent',current_date-30,3000) returning id into s2;
  insert into public.rent_payment_claims(application_id,schedule_id,customer_id,provider,transaction_reference,amount,paid_on,status)
  values(app,s1,c,'Synthetic QA','QA-ADVANCE-1',3000,current_date-60,'verified'),(app,s2,c,'Synthetic QA','QA-ADVANCE-2',3000,current_date-30,'verified');
- offer:=public.rent_admin_issue_advance_simulation_offer(app,500,'Synthetic eligibility assessment',30);
+ select id into strict other_customer from auth.users where email='leogo-qa-customer-b-1209@example.invalid';
+ perform set_config('request.jwt.claim.sub',c::text,true);
+ request_id:=public.request_rent_advance_simulation(app,500,30);
+ if request_id is distinct from public.request_rent_advance_simulation(app,500,30) then
+   raise exception 'Rent Advance request was not idempotent';
+ end if;
+ perform set_config('request.jwt.claim.sub',other_customer::text,true);
+ if public.rent_advance_simulation_request_state(false)->'requests'<>'[]'::jsonb then
+   raise exception 'Rent Advance queue exposed another customer request';
+ end if;
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ if jsonb_array_length(public.rent_advance_simulation_request_state(true)->'requests')<>1 then
+   raise exception 'Pending request missing from Super Admin queue';
+ end if;
+ perform public.review_rent_advance_simulation_request(request_id,false,'Synthetic QA rejection reason');
+ perform set_config('request.jwt.claim.sub',c::text,true);
+ request_id:=public.request_rent_advance_simulation(app,500,30);
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ offer:=public.review_rent_advance_simulation_request(request_id,true,'Synthetic eligibility assessment');
  perform set_config('request.jwt.claim.sub',c::text,true);
  perform public.customer_decide_wallet_loan_simulation_offer(offer,'accepted');
  perform set_config('request.jwt.claim.sub',a::text,true);
