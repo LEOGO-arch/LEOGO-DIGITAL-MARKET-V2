@@ -23,6 +23,45 @@
     'LEOGO Default': { primary: '#071A3A', secondary: '#123A76', accent: '#FF7800', background: '#F5F7FB' }
   });
 
+  const holidayArt = Object.freeze({
+    Christmas: ['🎄', '🔔', '🎅', '🔔', '🎄'],
+    'New Year': ['✨', '🎆', '✨'],
+    'Good Friday': ['✦', '✝', '✦'],
+    'Easter Monday': ['🌷', '🐣', '🌷'],
+    'Labour Day': ['⚙️', '🛠️', '⚙️'],
+    'Madaraka Day': ['🇰🇪', '☀️', '🇰🇪'],
+    'Idd-ul-Fitr': ['✦', '☪', '✦'],
+    'Idd-ul-Azha': ['✧', '☾', '✧'],
+    'Mazingira Day': ['🌱', '🌳', '🌿'],
+    'Mashujaa Day': 'flag-raising',
+    Diwali: ['✨', '🪔', '✨'],
+    'Jamhuri Day': ['✦', '🇰🇪', '✦'],
+    'Boxing Day': ['🎁', '🎀', '🎁']
+  });
+
+  function decorateArtwork(container, label, holiday) {
+    const previous = container.querySelector('[data-season-art]');
+    if (previous?.dataset.seasonArt === holiday) return;
+    previous?.remove();
+    if (!label || !Object.hasOwn(holidayArt, holiday)) return;
+
+    const art = document.createElement('span');
+    art.dataset.seasonArt = holiday;
+    art.setAttribute('aria-hidden', 'true');
+    const symbols = holidayArt[holiday];
+    if (symbols === 'flag-raising') {
+      art.className = 'season-flag-raising';
+      for (const part of ['person', 'person', 'person', 'flag']) {
+        const shape = document.createElement('i');
+        shape.className = 'season-' + part;
+        art.append(shape);
+      }
+    } else {
+      art.textContent = symbols.join('  ');
+    }
+    label.after(art);
+  }
+
   window.leogoSeasonalThemes = {
     presets,
     decorate(container, name, active, custom = false) {
@@ -32,6 +71,9 @@
       const label = container.querySelector('[data-season-greeting]');
       if (preset?.key) container.dataset.leogoSeason = preset.key;
       else delete container.dataset.leogoSeason;
+      container.classList.toggle('season-christmas-art', Boolean(preset?.key && name === 'Christmas'));
+      container.classList.toggle('season-mashujaa-art', Boolean(preset?.key && name === 'Mashujaa Day'));
+      decorateArtwork(container, label, preset?.key ? name : '');
       if (!label) return;
       label.hidden = !preset?.key;
       label.textContent = preset?.key ? preset.symbol + ' ' + preset.message : '';
