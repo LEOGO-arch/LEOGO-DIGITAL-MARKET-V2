@@ -58,6 +58,10 @@ function reason(e){
 }
 function currentLoanType(){return $('#walletLoanType')?.value||'savings_history';}
 function canApply(){
+ // Draft agreement physical preview must not submit real applications until server-side offer acceptance is released.
+ return false;
+}
+function legacyEligibilityPreview(){
  const e=overview?.eligibility||{},s=overview?.settings||{},type=currentLoanType();
  if(e.has_active_loan||e.has_open_application)return false;
  if(type==='asset_secured')return Boolean(s.asset_applications_enabled);
@@ -74,6 +78,11 @@ function ensureUI(){
  if(!$('#walletLoanTermsPreview')){
    const box=document.createElement('div');box.id='walletLoanTermsPreview';box.className='loan-v1-terms';box.innerHTML='<strong>Loan terms loading…</strong><span>Eligibility and repayment terms are controlled by LEOGO Admin.</span>';
    $('#walletLoanType')?.closest('.loan-v2-section')?.insertAdjacentElement('afterend',box);
+ }
+ if(!$('#walletLoanAgreementDraft')){
+   const template=document.createElement('template');
+   template.innerHTML="<details id=\"walletLoanAgreementDraft\" class=\"loan-v2-section\"><summary><strong>LEOGO Master Digital Credit Agreement — V1.0 draft</strong></summary><p>Development preview only. Not a binding offer or authorization to lend.</p><h5>1. Eligibility and application</h5><p>Applicants must be adults with verified identity, accurate information and sufficient repayment capacity. Approval is not guaranteed.</p><h5>2. Individual offer</h5><p>Before borrowing, the lender must disclose its legal identity, principal, net disbursement, interest calculation, fees, taxes, total payable, repayment schedule, grace period and default charges. Application consent is not acceptance of a final offer.</p><h5>3. Disbursement</h5><p>Only an authorized lender may disburse through verified channels after final offer acceptance and regulatory approval. Failed or duplicate transfers do not create additional debt.</p><h5>4. Repayment</h5><p>Repay using official channels and the assigned reference. Verified payments update the account. Disputed or missing payments may be investigated using transaction evidence.</p><h5>5. Early settlement</h5><p>Partial and early repayments are subject to disclosed lawful terms. No undisclosed penalty or fee may be imposed.</p><h5>6. Default</h5><p>Overdue balances, applicable grace periods and lawful charges must be notified. Recovery must follow applicable law; no harassment, threats, public shaming or unauthorized seizure.</p><h5>7. Statements and complaints</h5><p>Customers may access loan records, request corrections and complain through official support. Statutory escalation rights remain available.</p><h5>8. Privacy and security</h5><p>Personal data is processed for lawful lending and verification purposes under the applicable privacy notice and Kenyan data protection law. Keep credentials secure and report unauthorized activity.</p><h5>9. Credit reporting</h5><p>Credit information may be accessed or reported only where authorized, with required notices and dispute rights.</p><h5>10. Changes and termination</h5><p>Accepted financial terms cannot be retrospectively overwritten. Suspension of future borrowing does not remove existing lawful rights or obligations.</p><h5>11. Governing law</h5><p>Kenyan law applies. Customers retain access to competent regulators and courts.</p><h5>12. Electronic acceptance</h5><p>A final agreement must record the customer, exact offer, agreement version and server acceptance time, and provide a durable copy. This preview is not a binding offer.</p><h5>Saving-History Loan schedule</h5><p>Eligibility depends on verified saving history, applicable limits and affordability. Savings are not automatically pledged or deducted without lawful authorization.</p><h5>Asset Loan schedule</h5><p>Provide ownership evidence and 4–8 clear photographs. Physical inspection and storage at the selected pickup station are required before approval. The inspected value and configured LTV govern the maximum. A custody receipt records condition and identifying details. After settlement, collateral must be released without undue delay. Default triggers review, not automatic sale; lawful notices, redemption rights and commercially reasonable disposal apply. Any surplus goes to the legally entitled person.</p><h5>Rent Advance schedule (separate staging workflow)</h5><p>Separate rent advance ledger; at least 12 months membership, verified landlord and accepted rent plan, and eligibility under the applicable policy. Manual approval; settlement to verified landlord where authorized. No automatic eviction or seizure. Staging simulation only.</p></details>";
+   $('#walletLoanTermsPreview')?.insertAdjacentElement('afterend',template.content.firstElementChild);
  }
  if(!$('#walletLoanIdentitySection')){
    const identity=document.createElement('section');identity.id='walletLoanIdentitySection';identity.className='loan-v2-section';
@@ -93,6 +102,35 @@ function ensureUI(){
  if(!$('#walletLoanPortfolio')){
    const panel=document.createElement('section');panel.id='walletLoanPortfolio';panel.className='loan-v1-customer';panel.innerHTML='<div class="loan-v1-head"><div><span>LOAN ACCOUNT</span><h4>My Loans & Repayments</h4><p>Approved loans are credited to your LEOGO Wallet. Asset Loans also show the custody status of the held item.</p></div><button id="refreshWalletLoans" type="button">Refresh</button></div><div id="walletLoanPortfolioBody" class="loan-v1-list"><div class="loan-v1-empty">Sign in to view your loan account.</div></div>';
    form.insertAdjacentElement('afterend',panel);
+ }
+ if(!$('#walletLoanAgreementForm')){
+   const section=document.createElement('section');section.id='walletLoanAgreementForm';section.className='loan-v2-section';
+   section.innerHTML='<h4>LEOGO Loan Terms & Agreement — V1.0</h4><p>Development form only. This is an application acknowledgement, not an approved offer or a binding loan.</p><div id="walletLoanAgreementAmounts" aria-live="polite"></div><label><span>Applicant full legal name</span><input id="walletLoanAgreementName" required maxlength="150" autocomplete="name"></label><label class="payment-paid-check"><input id="walletLoanAgreementRead" type="checkbox" required><span>I have read the master agreement and the applicable product schedule. I understand that the final amount and charges require separate acceptance before disbursement.</span></label><button type="button" id="walletLoanAgreementPrint">Print / save draft agreement as PDF</button>';
+   form.appendChild(section);
+   const refreshAgreement=()=>{
+     const type=currentLoanType(),e=overview?.eligibility||{},s=overview?.settings||{},asset=type==='asset_secured';
+     const principal=Number($('#walletLoanAmount')?.value||0),term=Number($('#walletLoanTerm')?.value||0);
+     const rate=asset?s.asset_interest_percent:e.interest_percent;
+     const feeRate=asset?s.asset_processing_fee_percent:e.processing_fee_percent;
+     const known=rate!=null&&feeRate!=null&&Number.isFinite(Number(rate))&&Number.isFinite(Number(feeRate))&&Number.isFinite(principal)&&principal>0;
+     const round=n=>Math.round((n+Number.EPSILON)*100)/100;
+     const interest=known?round(principal*Number(rate)/100):0,fee=known?round(principal*Number(feeRate)/100):0;
+     $('#walletLoanAgreementAmounts').innerHTML='<p><b>'+esc(pretty(type))+'</b></p><p>Requested principal: '+esc(money(principal))+' · Requested term: '+esc(term)+' days</p><p>'+(known?'Indicative interest: '+esc(money(interest))+' ('+esc(rate)+'% flat) · Processing fee: '+esc(money(fee))+' · Indicative total: '+esc(money(round(principal+interest+fee))):'Charges and total pending confirmed terms.')+'</p><small>Taxes, actual dates, default charges and final collateral terms must be disclosed in the final offer.</small>';
+     $('#walletLoanAgreementRead').checked=false;
+   };
+   ['walletLoanType','walletLoanAmount','walletLoanTerm','walletLoanAgreementName'].forEach(id=>$('#'+id)?.addEventListener('input',refreshAgreement));
+   $('#walletLoanAgreementPrint').addEventListener('click',()=>{
+     const name=$('#walletLoanAgreementName').value.trim();if(!name){$('#walletLoanAgreementName').reportValidity();return;}
+     const w=window.open('','_blank');if(!w){setStatus('Allow pop-ups to print your draft agreement.','error');return;}
+     w.opener=null;
+     const terms=$('#walletLoanAgreementDraft').cloneNode(true);terms.open=true;
+     w.document.title='LEOGO Loan Agreement — draft';
+     const h=w.document.createElement('h1');h.textContent='LEOGO DIGITAL MARKET — DRAFT AGREEMENT';w.document.body.append(h);
+     const p=w.document.createElement('p');p.textContent='Applicant: '+name+' | Development copy — not accepted final credit terms';w.document.body.append(p);
+     w.document.body.append(w.document.importNode($('#walletLoanAgreementAmounts'),true),w.document.importNode(terms,true));
+     w.print();
+   });
+   refreshAgreement();
  }
  if(!form.dataset.loanV2Bound){
    form.dataset.loanV2Bound='1';
@@ -151,7 +189,7 @@ function render(){
  const max=asset?Number(s.asset_max_loan_amount_kes||0):Number(e.max_eligible_amount_kes||0);
  if(amount)amount.max=String(Math.max(1,max||1));
  const allowed=canApply();
- if(button){button.disabled=!allowed;button.textContent=allowed?(asset?'Submit Asset Loan Application':'Submit Saving-History Loan Application'):'Not Eligible / Applications Closed';}
+ if(button){button.disabled=!allowed;button.textContent=allowed?(asset?'Submit Asset Loan Application':'Submit Saving-History Loan Application'):'Loan applications closed — agreement preview only';}
  const terms=$('#walletLoanTermsPreview');
  if(terms){
    if(asset){
@@ -227,11 +265,11 @@ async function submitApplication(event){
  const form=event.currentTarget;if(!user||!form.reportValidity())return;
  const type=currentLoanType(),e=overview?.eligibility||{},s=overview?.settings||{};
  if(!canApply()){
-   setStatus(type==='asset_secured'?(s.asset_applications_enabled?'You cannot apply while another loan/application is active.':'Asset Loan applications are currently closed.'):reason(e),'error');
-   return;
+   setStatus('Loan applications are disabled during agreement preview testing.','error');return;
  }
  const amount=Number($('#walletLoanAmount')?.value||0),purpose=$('#walletLoanPurpose')?.value.trim(),consent=$('#walletLoanConsent')?.checked,term=Number($('#walletLoanTerm')?.value||0);
  if(!consent){setStatus('Accept the loan review and repayment conditions before submitting.','error');return;}
+ if(!$('#walletLoanAgreementRead')?.checked||!$('#walletLoanAgreementName')?.value.trim()){setStatus('Read and acknowledge the draft loan agreement first.','error');return;}
  const identityType=$('#walletLoanIdentityType')?.value,identityNumber=$('#walletLoanIdentityNumber')?.value.trim();
  const front=$('#walletLoanIdFront')?.files?.[0],back=$('#walletLoanIdBack')?.files?.[0],face=$('#walletLoanPassportPhoto')?.files?.[0];
  const uploads=[];const btn=form.querySelector('button[type="submit"]');if(btn)btn.disabled=true;
@@ -291,6 +329,9 @@ async function submitRepayment(event){
  form.reset();await load(user);
 }
 function init(){
+ const simulation=document.createElement('script');
+ simulation.src='js/wallet-loan-simulation.js?v=1';
+ document.head.appendChild(simulation);
  loadStyle();ensureUI();load();
  const badge=$('#walletLoanEligibility');
  if(badge&&window.MutationObserver){new MutationObserver(()=>syncEligibilityBadge()).observe(badge,{childList:true,characterData:true,subtree:true});}
