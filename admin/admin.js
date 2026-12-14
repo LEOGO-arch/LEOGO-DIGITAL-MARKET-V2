@@ -5145,6 +5145,12 @@
     const form = $('#customerThemeForm');
     const preview = $('#customerThemePreview');
     if (!form || !preview) return;
+    const seasonal = window.leogoSeasonalThemes;
+    if (form.elements.seasonal_preset && seasonal) {
+      const name = form.elements.name.value.trim();
+      form.elements.seasonal_preset.value = Object.hasOwn(seasonal.presets, name) ? name : '';
+      seasonal.decorate(preview, name, form.elements.active.checked);
+    }
     preview.style.setProperty('--theme-primary', form.elements.primary.value || '#071a3a');
     preview.style.setProperty('--theme-secondary', form.elements.secondary.value || '#123a76');
     preview.style.setProperty('--theme-accent', form.elements.accent.value || '#ff7800');
@@ -8482,7 +8488,23 @@
     $('#orderSettingsForm')?.addEventListener('submit', saveOrderSettings);
     $('#lipaPolePoleSettingsForm')?.addEventListener('submit', saveLipaPolePoleSettings);
     $('#customerThemeForm')?.addEventListener('submit', saveCustomerTheme);
-    $('#customerThemeForm')?.addEventListener('input', renderCustomerThemePreview);
+    $('#customerThemeForm')?.addEventListener('input', (event) => {
+      const form = event.currentTarget;
+      if (event.target === form.elements.seasonal_preset) {
+        const name = event.target.value;
+        const presets = window.leogoSeasonalThemes?.presets;
+        if (presets && Object.hasOwn(presets, name)) {
+          form.elements.name.value = name;
+          for (const field of ['primary', 'secondary', 'accent', 'background']) {
+            form.elements[field].value = presets[name][field].toLowerCase();
+          }
+          form.elements.active.checked = name !== 'LEOGO Default';
+        } else {
+          form.elements.name.value = '';
+        }
+      }
+      renderCustomerThemePreview();
+    });
     $('#walletFeesForm').addEventListener('submit', saveWalletSettings);
     $('#transportFinanceSettingsForm')?.addEventListener('submit', saveTransportFinanceSettings);
     $('#marketplaceDistancePricingForm')?.addEventListener('submit',saveMarketplaceDistancePricing);
