@@ -11,6 +11,7 @@
       accent: validHex(selected.accent) ? selected.accent : defaults.accent,
       background: validHex(selected.background) ? selected.background : defaults.background
     };
+    window.leogoSeasonalThemes?.decorate(document.querySelector(".top-header"), selected.name, theme?.active !== false);
     const root = document.documentElement;
     root.style.setProperty('--navy', values.primary);
     root.style.setProperty('--navy2', values.secondary);
