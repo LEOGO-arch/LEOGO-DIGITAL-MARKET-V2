@@ -34,3 +34,109 @@
   border-image: var(--season-trim) 1;
 }
 [data-season-greeting][hidden] { display: none !important; }
+
+[data-season-art] {
+  display: block;
+  text-align: center;
+  pointer-events: none;
+  white-space: pre;
+  font-size: 1.1rem;
+  line-height: 1.4;
+}
+.top-header [data-season-art] {
+  padding: 0 .5rem .2rem;
+  color: #fff2c2;
+  background: var(--navy, #071a3a);
+}
+.customer-theme-preview span[data-season-art] {
+  font-size: 1.1rem;
+  letter-spacing: normal;
+}
+.season-christmas-art .brand { position: relative; }
+.season-christmas-art .brand::before {
+  position: absolute;
+  z-index: 1;
+  top: -.34rem;
+  left: -.26rem;
+  width: 1.2rem;
+  height: .95rem;
+  background: radial-gradient(circle at 82% 14%, #fff 0 13%, transparent 15%),
+    linear-gradient(to top, #fff 0 27%, #b82132 28%);
+  clip-path: polygon(1% 79%, 27% 32%, 80% 0, 99% 18%, 77% 32%, 69% 79%, 73% 100%, 0 100%);
+  transform: rotate(-14deg);
+  content: "";
+  pointer-events: none;
+}
+.season-mashujaa-art [data-season-greeting] { color: #fff2c2; }
+[data-season-art].season-flag-raising {
+  position: relative;
+  width: 100%;
+  height: 3rem;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 100%, #dba760 0, #8a5836 23%, transparent 63%), #202b25;
+}
+.season-flag-raising .season-person {
+  position: absolute;
+  bottom: 0;
+  left: calc(50% - .6rem);
+  width: 1.2rem;
+  height: 1.8rem;
+  border-radius: 45% 45% 15% 15%;
+  background: #101612;
+}
+.season-flag-raising .season-person::before {
+  position: absolute;
+  top: -.45rem;
+  left: .31rem;
+  width: .53rem;
+  height: .58rem;
+  border-radius: 50%;
+  background: inherit;
+  content: "";
+}
+.season-flag-raising .season-person::after {
+  position: absolute;
+  top: -.15rem;
+  left: .88rem;
+  width: .3rem;
+  height: 1.01rem;
+  border-radius: .3rem;
+  background: inherit;
+  transform-origin: center bottom;
+  transform: rotate(38deg);
+  content: "";
+}
+.season-flag-raising .season-person:nth-child(2) {
+  transform: translateX(-1.05rem) scale(.83);
+  transform-origin: bottom;
+}
+.season-flag-raising .season-person:nth-child(3) {
+  transform: translateX(1.05rem) scale(.84);
+  transform-origin: bottom;
+}
+.season-flag-raising .season-flag {
+  position: absolute;
+  top: .18rem;
+  left: calc(50% + .92rem);
+  width: 2.4rem;
+  height: 1.14rem;
+  background: linear-gradient(#171717 0 28%, #fff 28% 34%, #b62233 34% 65%, #fff 65% 71%, #216847 71%);
+  border-left: 2px solid #101612;
+  transform: rotate(6deg);
+}
+.season-flag-raising .season-flag::before {
+  position: absolute;
+  inset: 15% 39%;
+  background: #9e1d2c;
+  border-inline: 1px solid white;
+  border-radius: 50%;
+  content: "";
+}
+.season-flag-raising .season-flag::after {
+  position: absolute;
+  top: 100%;
+  left: -2px;
+  height: .85rem;
+  border-left: 2px solid #101612;
+  content: "";
+}
