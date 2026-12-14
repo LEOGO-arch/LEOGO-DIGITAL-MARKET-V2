@@ -1,0 +1,36 @@
+[data-leogo-season] {
+  --season-trim: repeating-linear-gradient(110deg, #bc8b38 0 14px, #f4d57a 14px 25px, #315943 25px 40px);
+}
+[data-leogo-season="jamhuri"] {
+  --season-trim: linear-gradient(90deg, #171717 0 32%, #fff 32% 34%, #a42030 34% 66%, #fff 66% 68%, #216240 68%);
+}
+[data-leogo-season="new-year"] {
+  --season-trim: repeating-linear-gradient(110deg, #31284f 0 15px, #f4d57a 15px 24px, #795b9e 24px 40px);
+}
+.top-header[data-leogo-season] .announcement {
+  box-shadow: inset 0 -3px 0 transparent;
+  border-image: var(--season-trim) 1;
+  border-bottom: 3px solid;
+}
+.top-header[data-leogo-season] .official-header-logo {
+  border-radius: 50%;
+  outline: 2px solid #ba9148;
+  outline-offset: 2px;
+}
+.top-header[data-leogo-season="christmas"] #openNotifications {
+  box-shadow: inset 0 0 0 2px #3e785d;
+}
+.top-header [data-season-greeting] {
+  margin: 0;
+  padding: .35rem .75rem;
+  text-align: center;
+  color: #fff;
+  background: var(--navy, #071a3a);
+  font-size: .85rem;
+  font-weight: 700;
+}
+.customer-theme-preview[data-leogo-season] > div {
+  border-bottom: 4px solid;
+  border-image: var(--season-trim) 1;
+}
+[data-season-greeting][hidden] { display: none !important; }

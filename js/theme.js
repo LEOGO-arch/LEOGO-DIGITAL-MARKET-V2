@@ -11,6 +11,7 @@
       accent: validHex(selected.accent) ? selected.accent : defaults.accent,
       background: validHex(selected.background) ? selected.background : defaults.background
     };
+    window.leogoSeasonalThemes?.decorate(document.querySelector(".top-header"), selected.name, theme?.active !== false, Boolean(selected.scheduled));
     const root = document.documentElement;
     root.style.setProperty('--navy', values.primary);
     root.style.setProperty('--navy2', values.secondary);
@@ -21,7 +22,9 @@
   };
   let retryTimer = 0;
   let retryCount = 0;
+  let loadVersion = 0;
   const loadTheme = async () => {
+    const version = ++loadVersion;
     const client = window.leogoAuth?.client;
     if (!client) {
       applyTheme(defaults);
@@ -35,11 +38,21 @@
       return;
     }
     retryCount = 0;
-    const { data, error } = await client.rpc('get_public_customer_theme');
-    applyTheme(error || !data ? defaults : data);
+    const [manual, scheduled] = await Promise.allSettled([
+      client.rpc('get_public_customer_theme'),
+      client.rpc('get_scheduled_customer_theme')
+    ]);
+    if (version !== loadVersion) return;
+    const base = manual.status === 'fulfilled' && !manual.value.error ? manual.value.data || defaults : defaults;
+    const schedule = scheduled.status === 'fulfilled' && !scheduled.value.error ? scheduled.value.data : null;
+    const presets = window.leogoSeasonalThemes?.presets;
+    const colours = schedule && presets && Object.hasOwn(presets, schedule.name) ? presets[schedule.name] : defaults;
+    applyTheme(schedule ? { ...colours, ...schedule, scheduled: true } : base);
   };
   loadTheme();
   document.addEventListener('DOMContentLoaded', loadTheme, { once: true });
   document.addEventListener('leogo:authchange', loadTheme);
   window.addEventListener('pageshow', loadTheme);
+  window.setInterval(() => { if (!document.hidden) loadTheme(); }, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadTheme(); });
 })();
