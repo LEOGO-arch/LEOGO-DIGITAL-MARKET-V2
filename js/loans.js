@@ -330,7 +330,7 @@ async function submitRepayment(event){
 }
 function init(){
  const simulation=document.createElement('script');
- simulation.src='js/wallet-loan-simulation.js?v=1';
+ simulation.src='js/wallet-loan-simulation.js?v=rent-advance-requests-1';
  document.head.appendChild(simulation);
  loadStyle();ensureUI();load();
  const badge=$('#walletLoanEligibility');
