@@ -99,6 +99,17 @@ begin
  values(app,s1,c,'Synthetic QA','QA-ADVANCE-1',3000,current_date-60,'verified'),(app,s2,c,'Synthetic QA','QA-ADVANCE-2',3000,current_date-30,'verified');
  select id into strict other_customer from auth.users where email='leogo-qa-customer-b-1209@example.invalid';
  perform set_config('request.jwt.claim.sub',c::text,true);
+ begin
+   perform public.request_rent_advance_simulation(app,500,30);
+   raise exception 'Request unexpectedly accepted without photograph' using errcode='P1234';
+ exception when raise_exception then
+   if sqlerrm<>'Upload a passport-style photograph on the rent plan before applying for Rent Advance' then raise; end if;
+ end;
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ update public.rent_installment_applications set portrait_path=c::text||'/'||app::text||'.png' where id=app;
+ insert into storage.objects(bucket_id,name,owner_id)
+ values('rent-applicant-private',c::text||'/'||app::text||'.png',c::text);
+ perform set_config('request.jwt.claim.sub',c::text,true);
  request_id:=public.request_rent_advance_simulation(app,500,30);
  if request_id is distinct from public.request_rent_advance_simulation(app,500,30) then
    raise exception 'Rent Advance request was not idempotent';
