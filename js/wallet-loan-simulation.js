@@ -8,6 +8,8 @@
     master: 'Master terms', savings_history: 'Saving-History Loan',
     asset_secured: 'Asset Loan', rent_advance: 'Rent Advance Loan'
   };
+  let rentRequests;
+  const staging = location.hostname === 'leogo-phase1-staging.vincentozzomondi1997.chatgpt.site';
   let panel, status, records, terms;
   let revision = 0;
   const repaymentIds = new Map();
@@ -113,7 +115,7 @@
       }));
     }
     if (record.started_at) {
-      card.append(make('p', 'Simulation outstanding: ' + money(record.remaining_kes)));
+      card.append(make('p', (record.snapshot.loan_type === 'rent_advance' ? 'Separate Rent Advance simulation balance: ' : 'Simulation outstanding: ') + money(record.remaining_kes)));
       if (!admin && record.remaining_kes > 0) {
         const input = make('input');
         input.type = 'number';
@@ -183,6 +185,7 @@
     if (current !== revision) return;
     records.replaceChildren();
     terms.replaceChildren();
+    rentRequests?.replaceChildren();
     status.textContent = '';
     if (!data?.session) return;
     try {
@@ -193,39 +196,76 @@
       if (current !== revision) return;
       for (const row of result.terms || []) addTerms(row);
       for (const row of result.offers || []) addRecord(row);
+      if (rentRequests) {
+        const state = await rpc('rent_advance_simulation_request_state', { p_admin: admin });
+        if (current === revision && state.available) renderRentRequests(state);
+      }
       if (!records.childElementCount) records.append(make('p', 'No simulation offers yet.'));
     } catch (error) {
       if (current === revision) status.textContent = error.message;
     }
   }
-  function rentOfferEditor() {
-    const details = make('details');
-    details.append(make('summary', 'Issue a Rent Advance simulation offer (staging only)'));
+  function renderRentRequests(state) {
+    rentRequests.append(make('h4', 'Rent Advance simulation'));
+    for (const request of state.requests) {
+      const card = make('article');
+      card.append(make('p', request.estate + ' · ' + money(request.amount) + ' · ' + request.term_days + ' days · ' + request.status));
+      if (request.review_note) card.append(make('p', request.review_note));
+      if (admin && request.status === 'pending') {
+        const note = make('textarea');
+        note.setAttribute('aria-label', 'Rent Advance review note');
+        note.placeholder = 'Eligibility assessment or rejection reason';
+        note.maxLength = 1000;
+        card.append(note);
+        for (const approve of [true, false]) {
+          card.append(action(approve ? 'Issue simulation offer' : 'Reject request', async () => {
+            await rpc('review_rent_advance_simulation_request', {
+              p_request: request.id, p_approve: approve, p_note: note.value.trim()
+            });
+            await load();
+          }));
+        }
+      }
+      rentRequests.append(card);
+    }
+    if (admin || !state.plans.length) {
+      if (!state.requests.length) rentRequests.append(make('p', admin ? 'No pending requests.' : 'An active, verified rent plan is required.'));
+      return;
+    }
+
     const form = make('form');
-    const fields = ['Rent plan ID', 'Simulation principal (KSh)', 'Repayment period (days)', 'Eligibility assessment'];
-    const inputs = fields.map(label => {
-      const field = make('input');
-      field.placeholder = label;
-      field.setAttribute('aria-label', label);
-      field.required = true;
-      form.append(field);
-      return field;
-    });
-    form.addEventListener('submit', event => event.preventDefault());
-    form.append(action('Issue test offer', async () => {
+    const plan = make('select');
+    plan.setAttribute('aria-label', 'Verified rent plan');
+    for (const row of state.plans) {
+      const option = make('option', row.estate + ' · ' + money(row.rent) + ' per month');
+      option.value = row.id;
+      plan.append(option);
+    }
+    const amount = make('input');
+    amount.type = 'number';
+    amount.min = '0.01';
+    amount.step = '0.01';
+    amount.placeholder = 'Amount (KSh)';
+    amount.setAttribute('aria-label', 'Requested simulation amount in Kenya shillings');
+    amount.required = true;
+    const term = make('input');
+    term.type = 'number';
+    term.min = '1';
+    term.max = '3650';
+    term.placeholder = 'Repayment days';
+    term.setAttribute('aria-label', 'Requested repayment days');
+    term.required = true;
+    form.append(plan, amount, term, action('Request simulated Rent Advance', async () => {
       if (!form.reportValidity()) return;
-      await rpc('rent_admin_issue_advance_simulation_offer', {
-        p_application: inputs[0].value.trim(),
-        p_amount: Number(inputs[1].value),
-        p_term_days: Number(inputs[2].value),
-        p_note: inputs[3].value.trim()
+      await rpc('request_rent_advance_simulation', {
+        p_plan: plan.value, p_amount: Number(amount.value), p_term_days: Number(term.value)
       });
-      form.reset();
       await load();
     }));
-    details.append(form);
-    return details;
+    form.addEventListener('submit', event => event.preventDefault());
+    rentRequests.append(form);
   }
+
   const anchor = document.querySelector(admin ? '#adminLoanModule' : '#walletLoanPortfolio');
   if (!anchor) return;
   panel = make('section');
@@ -236,11 +276,16 @@
   terms = make('div');
   panel.append(make('h4', 'Loan Agreement Simulation'), make('p', 'Test only. No actual funds are disbursed.'),
     action('Refresh simulation records', load), status, terms);
-  if (admin) panel.append(editor(), rentOfferEditor());
+  if (admin) panel.append(editor());
+  if (staging) {
+    rentRequests = make('section');
+    panel.append(rentRequests);
+  }
   panel.append(records);
   anchor.insertAdjacentElement('afterend', panel);
   client.auth.onAuthStateChange(() => {
     revision++;
+    rentRequests?.replaceChildren();
     records.replaceChildren();
     terms.replaceChildren();
     status.textContent = '';
