@@ -60,10 +60,66 @@
         : 'Save a Gmail App Password securely to activate sending';
   };
 
+  // Official sender routes are independent of the existing Gmail form.
+  // Selecting a route alone does not activate it: the worker also requires
+  // verified aliases and authenticated Truehost credentials in server secrets.
+  const routeChoices = [
+    ['notification','Orders, delivery and test emails'],
+    ['noreply','Admin security alerts (not Supabase Auth)'],
+    ['support','Customer care messages'],
+    ['marketing','Opted-in promotion messages']
+  ];
+  const renderOfficialRoutes = async () => {
+    const existing = $('#emailNotificationSettingsForm');
+    if (!existing) return;
+    let form = $('#officialEmailRoutingForm');
+    if (!form) {
+      form = document.createElement('form');
+      form.id = 'officialEmailRoutingForm';
+      form.className = 'settings-form email-notification-settings';
+      form.innerHTML = '<h3>Official LEOGO email routing</h3><p>Choose which existing email categories should use official addresses after provider verification. Unverified routes continue using Gmail. Authentication SMTP is separate.</p><fieldset><legend>Sender routes</legend></fieldset><p data-route-counts></p><button type="submit" disabled>Save official routes</button><p class="form-status" role="status"></p>';
+      const fieldset = $('fieldset',form);
+      for (const [alias,label] of routeChoices) {
+        const row = document.createElement('label');
+        row.style.display = 'block';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.name = 'official_route';
+        box.value = alias;
+        box.disabled = true;
+        row.append(box, document.createTextNode(' '+alias+'@leogo.co.ke — '+label));
+        fieldset.append(row);
+      }
+      existing.after(form);
+      form.addEventListener('submit',async event=>{
+        event.preventDefault();
+        const button = $('button[type="submit"]',form);
+        const status = $('.form-status',form);
+        await withButtonLock(button,'Saving…',async()=>{
+          const routes = Array.from(form.querySelectorAll('input:checked'),box=>box.value);
+          const {error} = await db.rpc('admin_save_official_email_routes',{p_routes:routes});
+          if (error) throw error;
+          setStatus(status,'Route preferences saved. Sending still requires server-side provider verification.','success');
+        }).catch(error=>setStatus(status,friendlyError(error),'error'));
+      });
+    }
+    const {data,error} = await db.rpc('admin_get_official_email_routes');
+    if (error) {
+      form.querySelectorAll('input,button').forEach(node=>node.disabled=true);
+      setStatus($('.form-status',form),'Official routing settings are not available: '+friendlyError(error),'error');
+      return;
+    }
+    const selected = Array.isArray(data?.selected) ? data.selected : [];
+    form.querySelectorAll('input').forEach(node=>{node.checked=selected.includes(node.value);node.disabled=false;});
+    $('button[type="submit"]',form).disabled=false;
+    $('[data-route-counts]',form).textContent='Official SMTP: '+Number(data?.official_sent||0)+' sent, '+Number(data?.official_failed||0)+' failed.';
+  };
+
   const loadSettings = async () => {
     const { data, error } = await db.rpc('admin_get_email_notification_settings');
     if (error) throw error;
     renderSettings(data || {});
+    await renderOfficialRoutes().catch(()=>{});
     return data || {};
   };
 
@@ -113,7 +169,7 @@
         setStatus($('#emailNotificationTestStatus'),friendlyError(error),'error');
         return;
       }
-      setStatus($('#emailNotificationTestStatus'),'Test email queued. It should arrive shortly if the Gmail App Password and sender account are valid.','success');
+      setStatus($('#emailNotificationTestStatus'),'Test email queued. It should arrive shortly if the selected sender and credentials are valid.','success');
       window.setTimeout(()=>loadSettings().catch(()=>{}),2500);
     }).catch(error=>setStatus($('#emailNotificationTestStatus'),'Could not queue test email: '+friendlyError(error),'error'));
   };

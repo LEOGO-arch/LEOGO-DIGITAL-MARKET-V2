@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 import nodemailer from "npm:nodemailer@6.9.16";
+import { resolveTransport } from "./routing.mjs";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -148,6 +149,8 @@ Deno.serve(async (req: Request) => {
 
   if (jobError || !job) return json({ error: "Email job not found" }, 404);
   if (job.sent_at || job.status === "sent") return json({ ok: true, duplicate: true });
+  if (!["pending", "failed"].includes(job.status) || Number(job.attempt_count || 0) >= 5 ||
+      (job.next_attempt_at && Date.parse(job.next_attempt_at) > Date.now())) return json({ ok: true, skipped: true });
 
   const { data: config, error: configError } = await supabase.rpc("edge_get_email_sender_credentials");
   if (configError) {
@@ -155,40 +158,52 @@ Deno.serve(async (req: Request) => {
       status: "configuration_required",
       last_error: "Email sender configuration could not be loaded.",
       updated_at: new Date().toISOString(),
-    }).eq("id", job.id);
+    }).eq("id", job.id).eq("status", job.status).eq("attempt_count", job.attempt_count).is("sent_at", null);
     return json({ ok: false, configuration_required: true }, 200);
   }
 
   const emailKind = safeText(job.template_data?.kind);
   const securityEmail = emailKind === "admin_security";
-  if ((!securityEmail && !config?.enabled) || !config?.sender_email || !config?.app_password) {
+  const { data: routeSettings, error: routeError } = await supabase
+    .from("email_notification_settings").select("official_sender_routes").eq("id", 1).maybeSingle();
+  // If route settings cannot be loaded, use the existing Gmail configuration. The additive migration must precede this worker.
+  const transport = resolveTransport(job.template_data || {}, config,
+    routeError ? [] : routeSettings?.official_sender_routes, (key: string) => Deno.env.get(key));
+  if ((!securityEmail && !config?.enabled) || !transport) {
     await supabase.from("order_email_outbox").update({
       status: "configuration_required",
       last_error: securityEmail
         ? "LEOGO security email sender is not fully configured."
         : "Customer email notifications are not fully configured.",
       updated_at: new Date().toISOString(),
-    }).eq("id", job.id);
+    }).eq("id", job.id).eq("status", job.status).eq("attempt_count", job.attempt_count).is("sent_at", null);
     return json({ ok: false, configuration_required: true }, 200);
   }
 
   const nextAttemptCount = Number(job.attempt_count || 0) + 1;
-  await supabase.from("order_email_outbox").update({
+  // Compare-and-set prevents concurrent dispatch/retry requests from sending the same job twice.
+  const { data: claim, error: claimError } = await supabase.from("order_email_outbox").update({
     status: "sending",
     attempt_count: nextAttemptCount,
     last_attempt_at: new Date().toISOString(),
     last_error: null,
+    attempted_sender_email: transport.sender,
+    attempted_provider: transport.provider,
     updated_at: new Date().toISOString(),
-  }).eq("id", job.id);
+  }).eq("id", job.id).eq("status", job.status).eq("attempt_count", job.attempt_count)
+    .is("sent_at", null).select("id").maybeSingle();
+  if (claimError) return json({ error: "Email job could not be claimed" }, 500);
+  if (!claim) return json({ ok: true, duplicate: true });
 
+  let accepted = false;
   try {
     const transporter = nodemailer.createTransport({
-      host: "smtp.gmail.com",
+      host: transport.host,
       port: 465,
       secure: true,
       auth: {
-        user: String(config.sender_email),
-        pass: String(config.app_password),
+        user: transport.user,
+        pass: transport.password,
       },
       connectionTimeout: 12000,
       greetingTimeout: 12000,
@@ -196,7 +211,7 @@ Deno.serve(async (req: Request) => {
     });
 
     const info = await transporter.sendMail({
-      from: `"${String(config.sender_name || "LEOGO DIGITAL MARKET").replace(/"/g, "")}" <${config.sender_email}>`,
+      from: `"${String(config.sender_name || "LEOGO DIGITAL MARKET").replace(/"/g, "")}" <${transport.sender}>`,
       to: String(job.recipient_email),
       subject: String(job.subject),
       html: renderEmail(String(job.subject), (job.template_data || {}) as Record<string, unknown>),
@@ -207,7 +222,8 @@ Deno.serve(async (req: Request) => {
         : `LEOGO DIGITAL MARKET\n\n${String(job.subject)}\n\nOrder: ${safeText(job.template_data?.order_reference, "LEOGO order")}\n\n${emailKind === "order_created" ? "Your order has been placed successfully and will be shipped as soon as possible." : emailKind === "order_shipped" ? "Your order has been shipped / dispatched and is on the way." : emailKind === "order_delivered" ? "Your order has been delivered successfully." : ""}\n`,
     });
 
-    await supabase.from("order_email_outbox").update({
+    accepted = true;
+    const { error: completionError } = await supabase.from("order_email_outbox").update({
       status: "sent",
       sent_at: new Date().toISOString(),
       provider_message_id: String(info?.messageId || ""),
@@ -216,9 +232,14 @@ Deno.serve(async (req: Request) => {
       updated_at: new Date().toISOString(),
     }).eq("id", job.id);
 
+    // Do not retry an accepted message if recording delivery failed; reconcile manually.
+    if (completionError) return json({ error: "Email accepted but status could not be recorded" }, 500);
     return json({ ok: true });
   } catch (error) {
-    const message = String((error as Error)?.message || error || "Email send failed").slice(0, 900);
+    if (accepted) return json({ error: "Email accepted but status could not be recorded" }, 500);
+    const rawCode = String((error as { code?: string })?.code || "SMTP_ERROR");
+    const code = /^[A-Z0-9_]{1,40}$/.test(rawCode) ? rawCode : "SMTP_ERROR";
+    const message = `Email send failed (${code})`;
     const finalFailure = nextAttemptCount >= 5;
     const retryMinutes = Math.min(nextAttemptCount * 5, 30);
     const nextAttempt = finalFailure
