@@ -64,7 +64,7 @@
   // Selecting a route alone does not activate it: the worker also requires
   // verified aliases and authenticated Truehost credentials in server secrets.
   const routeChoices = [
-    ['notification','Orders, delivery and test emails'],
+    ['notification','Orders, delivery, partner approvals and test emails'],
     ['noreply','Admin security alerts (not Supabase Auth)'],
     ['support','Customer care messages'],
     ['marketing','Opted-in promotion messages']

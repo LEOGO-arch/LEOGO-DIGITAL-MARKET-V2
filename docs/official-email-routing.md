@@ -2,12 +2,12 @@
 This additive migration retains the existing Gmail configuration, outbox, order triggers, retries and Supabase Auth SMTP. Apply the SQL migration before deploying the worker. The admin Email Notifications panel selects existing categories; no category is selected by default. Selection is not proof of provider verification.
 
 ## Existing event routes
-- Order lifecycle, pickup updates and test: notification@leogo.co.ke
+- Order lifecycle, pickup updates, partner approval notifications and test: notification@leogo.co.ke
 - Admin security (not Auth): noreply@leogo.co.ke
 - Customer-care custom messages: support@leogo.co.ke
 - Opted-in promotional custom messages: marketing@leogo.co.ke
 
-Billing, accounts, finance, partner/staff events and credit are future integration work, not newly enqueued here. No lending activation or new marketing automation. Auth templates and SMTP stay separate.
+Partner approval emails from PR #412 use purpose partner_approval and route to notification. Other billing, accounts, finance, partner/staff events and credit are future integration work, not newly enqueued here. No lending activation or new marketing automation. Auth templates and SMTP stay separate.
 
 ## Activation gate
 Confirm with Truehost that workplace.truehost.cloud supports implicit TLS on port 465, permits transactional traffic and allows the authenticated mailbox to send each proposed alias. Do not enable until confirmed. Configure these **Edge Function secrets** only (never GitHub or browser code):

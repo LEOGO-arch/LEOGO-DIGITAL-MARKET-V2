@@ -28,3 +28,11 @@ test('sender injection is ignored and promotions do not switch to transactional 
   assert.equal(pick({kind:'admin_custom',purpose:'promotion',sender:'attacker@example.com'},['notification']).provider,'gmail_smtp');
   assert.equal(pick({kind:'admin_custom',purpose:'promotion',sender:'attacker@example.com'},['marketing']).sender,'marketing@leogo.co.ke');
 });
+
+test('partner approvals use notification only after provider verification',()=>{
+  const job={kind:'admin_custom',purpose:'partner_approval'};
+  assert.equal(officialAlias(job),'notification');
+  assert.equal(pick(job,['notification']).sender,'notification@leogo.co.ke');
+  assert.equal(pick(job,['support']).provider,'gmail_smtp');
+  assert.equal(pick(job,['notification'],{LEOGO_TRUEHOST_VERIFIED_ALIASES:'support'}).provider,'gmail_smtp');
+});

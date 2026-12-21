@@ -6,7 +6,9 @@ export function officialAlias(data = {}) {
     case 'pickup_station_arrived': case 'pickup_station_ready': case 'test':
       return 'notification';
     case 'admin_security': return 'noreply';
-    case 'admin_custom': return data.purpose === 'promotion' ? 'marketing' : 'support';
+    case 'admin_custom':
+      if (data.purpose === 'partner_approval') return 'notification';
+      return data.purpose === 'promotion' ? 'marketing' : 'support';
     default: return null;
   }
 }
