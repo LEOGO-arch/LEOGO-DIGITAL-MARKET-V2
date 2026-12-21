@@ -83,8 +83,9 @@ form.onsubmit=async event=>{
   } catch(photoError){btn.disabled=false;note.textContent='Category saved, but picture failed: '+photoError.message;return;}
  }
  if(error){note.textContent='Not saved: '+error.message;return;}
- note.textContent='Saved. Reloading directory and seller/customer taxonomy…';
- window.location.reload();
+ form.elements.photo.value='';
+ await Promise.all([load(),window.leogoRefreshAdminCatalogue?.()]);
+ note.textContent='Category saved. Directory refreshed.';
  } catch(error){note.textContent='Could not save category: '+(error?.message||'Unexpected error');}
  finally {btn.disabled=false;}
 };
