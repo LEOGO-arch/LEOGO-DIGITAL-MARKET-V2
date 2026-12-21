@@ -9,7 +9,7 @@ const adminHtml=fs.readFileSync(path.join(root,'admin/index.html'),'utf8');
 
 assert.match(js,/\['service_provider',document\.getElementById\('providerShell'\)\]/);
 assert.match(js,/\['seller',document\.getElementById\('sellerDashboard'\)\]/);
-assert.match(js,/leogo_admin_publish_partner_terms/);
+assert.match(js,/leogo_admin_publish_formatted_partner_terms/);
 assert.match(js,/\[data-settings-content="agreements"\]/);
 assert.match(adminHtml,/data-settings-panel="agreements"/);
 assert.match(adminHtml,/data-settings-content="agreements"/);
