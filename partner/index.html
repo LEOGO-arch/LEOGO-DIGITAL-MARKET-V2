@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0">
   <meta name="theme-color" content="#07152f">
   <title>LEOGO Partner Portal</title>
-  <link rel="stylesheet" href="partner.css?v=premium-chat-photo-1">
+  <link rel="stylesheet" href="partner.css?v=seller-navigation-20261221">
   <link rel="stylesheet" href="cyber.css?v=cyber-partner-7">
   <link rel="stylesheet" href="health.css?v=health-specialist-v1">
 <style>
@@ -1587,7 +1587,8 @@
             <div class="seller-status-meta"><span>Submitted</span><b id="sellerSubmittedAt">—</b><span>Approved</span><b id="sellerApprovedAt">—</b></div>
           </div>
           <div class="panel pending-dashboard-note">
-            <div class="section-title"><span>SELLER ACCOUNT</span><h3>Your registration is already on file</h3><p>You will not be shown the “Become a Seller” card or the registration form again unless Admin requests a correction.</p></div>
+            <div class="section-title"><span>SELLER ACCOUNT</span><h3>Your registration is already on file</h3><p id="sellerPendingNote">View your submitted registration in My Profile.</p></div>
+            <button id="sellerCorrectRegistration" class="primary seller-correction-button" type="button" hidden>Correct &amp; Resubmit Registration</button>
           </div>
         </section>
 
@@ -1830,6 +1831,8 @@
             </section>
           </section>
 
+        </section>
+
           <section class="seller-view" data-seller-content="subscription">
             <div data-partner-subscription-slot>
               <div class="empty-card">Loading Seller subscription details…</div>
@@ -1860,7 +1863,7 @@
                 <p id="sellerVerificationDocumentsStatus" class="status"></p>
               </form>
             </section>
-
+          </section>
 
           <section class="seller-view" data-seller-content="data">
             <section class="panel seller-data-panel">
@@ -1893,12 +1896,10 @@
               <p id="sellerDataDeleteStatus" class="status"></p>
             </section>
           </section>
-          </section>
-        </section>
       </div>
     </section>
   </section>
-<section aria-label="LEOGO department contacts" style="margin:16px auto;padding:16px;max-width:960px;border:1px solid #dbe4ef;border-radius:12px;background:#fff;color:#0b1d39;box-sizing:border-box"><h2 style="font-size:18px;margin:0 0 8px">LEOGO department contacts</h2><ul style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;list-style:none;margin:0;padding:0;overflow-wrap:anywhere"><li><strong>Customer care</strong> <a href="mailto:support@leogo.co.ke">support@leogo.co.ke</a></li><li><strong>Partner onboarding</strong> <a href="mailto:partners@leogo.co.ke">partners@leogo.co.ke</a></li><li><strong>Seller enquiries</strong> <a href="mailto:sellers@leogo.co.ke">sellers@leogo.co.ke</a></li><li><strong>Returns, exchanges and after-sales</strong> <a href="mailto:aftersale@leogo.co.ke">aftersale@leogo.co.ke</a></li><li><strong>Complaints and escalations</strong> <a href="mailto:complaint@leogo.co.ke">complaint@leogo.co.ke</a></li><li><strong>Advertising and marketing</strong> <a href="mailto:marketing@leogo.co.ke">marketing@leogo.co.ke</a></li><li><strong>Invoices and billing</strong> <a href="mailto:billing@leogo.co.ke">billing@leogo.co.ke</a></li><li><strong>Accounting and settlements</strong> <a href="mailto:accounts@leogo.co.ke">accounts@leogo.co.ke</a></li><li><strong>Finance, payments and refunds</strong> <a href="mailto:finance@leogo.co.ke">finance@leogo.co.ke</a></li></ul><p style="font-size:13px;margin:12px 0 0">Do not send passwords, OTPs, payment PINs or sensitive identity documents by email.</p></section>
+<details id="partnerDepartmentContacts" aria-label="LEOGO department contacts" style="margin:16px auto;padding:16px;max-width:960px;border:1px solid #dbe4ef;border-radius:12px;background:#fff;color:#0b1d39;box-sizing:border-box"><summary style="font-size:16px;font-weight:800;cursor:pointer">Contact LEOGO departments</summary><ul style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;list-style:none;margin:12px 0 0;padding:0;overflow-wrap:anywhere"><li><strong>Customer care</strong> <a href="mailto:support@leogo.co.ke">support@leogo.co.ke</a></li><li><strong>Partner onboarding</strong> <a href="mailto:partners@leogo.co.ke">partners@leogo.co.ke</a></li><li><strong>Seller enquiries</strong> <a href="mailto:sellers@leogo.co.ke">sellers@leogo.co.ke</a></li><li><strong>Returns, exchanges and after-sales</strong> <a href="mailto:aftersale@leogo.co.ke">aftersale@leogo.co.ke</a></li><li><strong>Complaints and escalations</strong> <a href="mailto:complaint@leogo.co.ke">complaint@leogo.co.ke</a></li><li><strong>Advertising and marketing</strong> <a href="mailto:marketing@leogo.co.ke">marketing@leogo.co.ke</a></li><li><strong>Invoices and billing</strong> <a href="mailto:billing@leogo.co.ke">billing@leogo.co.ke</a></li><li><strong>Accounting and settlements</strong> <a href="mailto:accounts@leogo.co.ke">accounts@leogo.co.ke</a></li><li><strong>Finance, payments and refunds</strong> <a href="mailto:finance@leogo.co.ke">finance@leogo.co.ke</a></li></ul><p style="font-size:13px;margin:12px 0 0">Do not send passwords, OTPs, payment PINs or sensitive identity documents by email.</p></details>
 </main>
 
 <script src="../js/vendor/supabase-2.116.0.min.js" defer></script>
@@ -1907,7 +1908,7 @@
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" defer></script>
 <script src="taxonomy.js?v=taxonomy-5" defer></script>
 <script src="../js/public-image-optimization.js?v=1" defer></script>
-<script src="partner.js?v=provider-session-20261126" defer></script>
+<script src="partner.js?v=seller-navigation-20261221" defer></script>
 <script src="draft-recovery.js?v=partner-drafts-1" defer></script>
 <script src="market-day.js?v=market-day-v1" defer></script>
 <script src="health.js?v=portal-session-guard-1" defer></script>

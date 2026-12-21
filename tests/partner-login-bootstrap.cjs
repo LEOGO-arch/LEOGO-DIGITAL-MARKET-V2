@@ -14,5 +14,5 @@ assert.match(source,/TOKEN_REFRESHED/);
 assert.match(html,/partnerLoginForm'\)\.addEventListener\('submit'/);
 assert.match(html,/event\.preventDefault\(\)/);
 assert.match(html,/!window\.leogoPartnerLoginReady/);
-assert.match(html,/partner\.js\?v=seller-signin-repair-20261103/);
+assert.match(html,/<script src="partner\.js\?v=[\w-]+" defer><\/script>/);
 console.log('Seller login bootstrap and syntax checks passed.');

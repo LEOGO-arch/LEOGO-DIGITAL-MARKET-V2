@@ -611,8 +611,9 @@ async function loadKenyaLocations(){
       kenyaSubcounties=subcountyResult.data||[];
     }
   }catch(_error){}
-  $('#sellerCounty').innerHTML='<option value="">Select county</option>'+kenyaCounties.map((county)=>'<option value="'+escapeHtml(county.code)+'">'+escapeHtml(county.display_name||county.name)+'</option>').join('');
-  renderSellerSubcounties();
+  const county=$('#sellerCounty'),currentCounty=county.value,preferredSubcounty=$('#sellerSubCounty').value;
+  primeSellerLocationOptions();
+  if(county.value===currentCounty)renderSellerSubcounties(preferredSubcounty);
 }
 async function renderSellerSubcounties(preferredCode=''){
   const countyCode=$('#sellerCounty').value;
@@ -873,6 +874,7 @@ function sellerViewDescription(view){
     liability:'View aftersales deductions and account charges.',
     reviews:'Approved product reviews from completed customer orders.',
     flashsale:'Choose an existing product and submit it to Flash Sale.',
+    marketday:'Manage your Market Day offers.',
     earnings:'View daily earnings, cumulative earnings and your available settlement balance.',
     settlements:'Manage approved payout accounts and settlement requests.',
     subscription:'Review your Seller subscription, renewal plan and payment status.',
@@ -887,9 +889,11 @@ function closeSellerSidebar(){
 }
 function openSellerView(view='overview'){
   const allowed=seller?.application_status==='approved'
-    ? ['overview','products','orders','aftersales','liability','reviews','flashsale','earnings','settlements','subscription','notifications','profile','data']
+    ? ['overview','products','orders','aftersales','liability','reviews','flashsale','marketday','earnings','settlements','subscription','notifications','profile','data']
     : ['overview','subscription','notifications','profile','data'];
   const resolved=allowed.includes(view)?view:'overview';
+  sellerPendingArea.hidden=!seller||seller.application_status==='approved'||resolved!=='overview';
+  if(seller&&resolved!=='profile')sellerReg.hidden=true;
   $$('[data-seller-content]').forEach(panel=>panel.classList.toggle('active',panel.dataset.sellerContent===resolved));
   $$('[data-seller-view]').forEach(button=>button.classList.toggle('active',button.dataset.sellerView===resolved));
   $('#sellerViewDescription').textContent=sellerViewDescription(resolved);
@@ -922,7 +926,11 @@ function renderSeller(){
   sellerReg.hidden=true;
   approvedArea.hidden=state!=='approved';
   sellerPendingArea.hidden=!hasSeller || state==='approved';
-  sellerDocsForm.hidden=!hasSeller || !['changes_requested','rejected'].includes(state);
+  const canCorrect=hasSeller&&['changes_requested','rejected'].includes(state);
+  sellerDocsForm.hidden=!canCorrect;
+  $('#sellerCorrectRegistration').hidden=!canCorrect;
+  $('#sellerPendingNote').textContent=canCorrect?'Review the Admin correction note and update your registration.':'View your submitted registration in My Profile.';
+  $('#editApprovedSellerProfile').hidden=state!=='approved';
   $('#sellerProfileButton').hidden=!hasSeller;
   $$('[data-seller-view="products"],[data-seller-view="orders"],[data-seller-view="aftersales"],[data-seller-view="reviews"],[data-seller-view="flashsale"],[data-seller-view="marketday"],[data-seller-view="earnings"],[data-seller-view="settlements"]').forEach(button=>button.hidden=state!=='approved');
 
@@ -959,11 +967,7 @@ function renderSeller(){
       editButton.type='button';
       editButton.className='secondary seller-correction-button';
       editButton.textContent='Correct & Resubmit Registration';
-      editButton.addEventListener('click',()=>{
-        sellerReg.hidden=false;
-        openSellerView('profile');
-        sellerReg.scrollIntoView({behavior:'smooth',block:'start'});
-      });
+      editButton.addEventListener('click',openSellerCorrection);
       $('#sellerRegistrationSummary').append(editButton);
     }
     openSellerView('overview');
@@ -971,6 +975,13 @@ function renderSeller(){
     $('#sellerOwnerName').value=currentUser.user_metadata?.full_name||'';
   }
 }
+function openSellerCorrection(){
+  if(!seller||!['changes_requested','rejected'].includes(seller.application_status))return;
+  openSellerView('profile');
+  sellerReg.hidden=false;
+  sellerReg.scrollIntoView({behavior:'smooth',block:'start'});
+}
+$('#sellerCorrectRegistration').addEventListener('click',openSellerCorrection);
 $('#sellerProfileButton').addEventListener('click',()=>{if(seller)openSellerView('profile');});
 $('#editApprovedSellerProfile')?.addEventListener('click',()=>{
   if(!seller||seller.application_status!=='approved')return;

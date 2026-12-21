@@ -7,7 +7,7 @@ const js = fs.readFileSync('partner/partner.js', 'utf8');
 new vm.Script(js, { filename: 'partner/partner.js' });
 
 const sellerStart = html.indexOf('<section id="sellerDashboard"');
-const sellerEnd = html.indexOf('</section>\n  </section>\n</main>', sellerStart);
+const sellerEnd = html.indexOf('<details id="partnerDepartmentContacts"', sellerStart);
 if (sellerStart < 0 || sellerEnd < 0) throw new Error('Seller dashboard boundary not found');
 const sellerHtml = html.slice(sellerStart, sellerEnd);
 const count = (source, needle) => source.split(needle).length - 1;
@@ -24,7 +24,7 @@ if (count(sellerHtml, 'data-partner-subscription-slot') !== 1) {
 
 const requiredJs = [
   "subscription:'Review your Seller subscription, renewal plan and payment status.'",
-  "['overview','products','orders','reviews','flashsale','earnings','settlements','subscription','notifications','profile','data']",
+  "['overview','products','orders','aftersales','liability','reviews','flashsale','marketday','earnings','settlements','subscription','notifications','profile','data']",
   "['overview','subscription','notifications','profile','data']",
   "if(resolved==='subscription'&&seller)",
   "subscriptionSlot.replaceChildren(panel)",
