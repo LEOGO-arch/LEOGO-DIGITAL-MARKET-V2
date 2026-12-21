@@ -6,11 +6,13 @@ const adminParent=document.querySelector('[data-settings-content="agreements"]')
 const targets=isAdmin?[['admin',adminParent]]:[['seller',document.getElementById('sellerDashboard')],['service_provider',document.getElementById('providerShell')]];
 for(const [panelType,parent] of targets){
 if(!parent)continue;
-const section=document.createElement('section');
+const collapsible=!isAdmin&&panelType==='seller';
+const section=document.createElement(collapsible?'details':'section');
+if(collapsible){section.id='sellerAgreement';section.hidden=true;}
 section.className='leogo-terms-panel';
 section.style.cssText='background:#fff;border:1px solid #dbe3ef;border-radius:16px;padding:18px;margin:18px 0;box-shadow:0 6px 18px #07152f0a';
-const head=document.createElement('h3');head.textContent=isAdmin?'Partner Terms & Agreements':panelType==='seller'?'Seller Agreement':'Service Provider Agreement';
-head.style.cssText='color:#071b3d;margin:0 0 6px';
+const head=document.createElement(collapsible?'summary':'h3');head.textContent=isAdmin?'Partner Terms & Agreements':panelType==='seller'?'Seller Agreement':'Service Provider Agreement';
+head.style.cssText=collapsible?'color:#071b3d;font-weight:800;font-size:16px;cursor:pointer;line-height:1.45;overflow-wrap:anywhere':'color:#071b3d;margin:0 0 6px';
 const desc=document.createElement('p');desc.textContent=isAdmin?'Edit the agreement below, then save and publish it to the selected partner portal. Every change creates a new version; earlier signed versions remain unchanged.':panelType==='seller'?'Review the current LEOGO Seller Agreement. You must accept each new version.':'Review the latest LEOGO Service Provider Agreement. New versions are shown here automatically.';
 desc.style.cssText='font-size:13px;color:#53677c;line-height:1.5';
 const editor=document.createElement('textarea');editor.rows=isAdmin?17:13;editor.readOnly=!isAdmin;
@@ -30,18 +32,35 @@ if(isAdmin){
 section.append(head,desc);
 if(isAdmin)section.append(type);
 section.append(version,editor,button,download,status);
-if(isAdmin)parent.prepend(section);else parent.append(section);
-let current=null,loadToken=0,saving=false;
+if(collapsible){button.style.margin='0 8px 8px 0';download.style.margin='0 0 8px';}
+if(isAdmin)parent.prepend(section);else (collapsible?parent.querySelector('.seller-portal-main')||parent:parent).append(section);
+let current=null,loadToken=0,saving=false,loadedUser=null;
+function resetSellerAgreement(){
+ if(!collapsible)return;
+ current=null;loadedUser=null;section.hidden=true;section.open=false;editor.value='';download.disabled=true;button.disabled=true;head.textContent='Seller Agreement';
+}
+function updateSellerDisclosure(previous){
+ if(!collapsible)return;
+ section.hidden=!current;
+ head.textContent=current?'Seller Agreement · v'+current.version+' · '+(current.accepted?'Accepted ✓':'Review & accept required'):'Seller Agreement';
+ if(!current){section.open=false;return;}
+ if(!previous||previous.version!==current.version||!!previous.accepted!==!!current.accepted){
+  section.open=!current.accepted;
+ }
+}
 async function load(){
- const token=++loadToken;
  if(saving)return;
+ const token=++loadToken;
  const client=db();if(!client){status.textContent='Sign in to view partner terms.';return;}
  const {data:{session},error:sessionError}=await client.auth.getSession();
- if(sessionError||!session){current=null;editor.value='';download.disabled=true;status.textContent='Sign in to view these terms.';return;}
+ if(token!==loadToken)return;
+ if(sessionError||!session){resetSellerAgreement();current=null;editor.value='';download.disabled=true;status.textContent='Sign in to view these terms.';return;}
+ if(collapsible&&loadedUser!==session.user.id){resetSellerAgreement();loadedUser=session.user.id;}
  const partnerType=isAdmin?type.value:panelType;
  const {data,error}=await client.rpc('leogo_get_partner_terms',{p_partner_type:partnerType});
  if(token!==loadToken)return;
  if(error){status.textContent=error.message;return;}
+ const previous=current;
  const previousVersion=current?.version;
  current=data||null;
  editor.value=current?.terms_text||'No terms have been published for this partner category.';
@@ -49,7 +68,7 @@ async function load(){
  version.textContent=current?'Version '+current.version+' · Effective '+new Date(current.effective_at).toLocaleDateString('en-KE'):'No published version';
  download.disabled=!current;
  if(isAdmin){button.disabled=false;status.textContent='Edits publish a new version. PDF downloads use the latest published version, not unsaved edits.';}
- else if(panelType==='seller'){button.disabled=!current||!!current.accepted;button.textContent=current?.accepted?'Accepted ✓':'I have read and accept these terms';status.textContent=previousVersion&&previousVersion!==current?.version?'LEOGO has published a new agreement. Please review and accept version '+current.version+'.':current?.accepted?'This version has been accepted on your account.':'Please review this agreement before accepting.';}
+ else if(panelType==='seller'){updateSellerDisclosure(previous);button.disabled=!current||!!current.accepted;button.textContent=current?.accepted?'Accepted ✓':'I have read and accept these terms';status.textContent=previousVersion&&previousVersion!==current?.version?'LEOGO has published a new agreement. Please review and accept version '+current.version+'.':current?.accepted?'This version has been accepted on your account.':'Please review this agreement before accepting.';}
  else {button.hidden=true;status.textContent=previousVersion&&previousVersion!==current?.version?'LEOGO has published Service Provider Agreement version '+current.version+'. Please review the changes.':current?'Read and download the current Service Provider agreement. Electronic acceptance will be enabled after its registration checks are verified.':'No Service Provider agreement has been published yet.';}
 }
 if(isAdmin)type.addEventListener('change',load);
@@ -61,6 +80,7 @@ button.addEventListener('click',async()=>{
  const result=isAdmin?await client.rpc('leogo_admin_publish_partner_terms',{p_partner_type:type.value,p_terms:editor.value}):await client.rpc('leogo_accept_partner_terms',{p_partner_type:panelType,p_version:current.version});
  if(result.error)throw result.error;
  status.textContent=isAdmin?'New terms version published.':'Terms accepted.';
+ if(collapsible&&current){const previous=current;current={...current,accepted:true};updateSellerDisclosure(previous);button.textContent='Accepted ✓';}
   saving=false;
   await load();
  }catch(error){saving=false;status.textContent='Unable to save: '+(error.message||String(error));button.disabled=false;}
@@ -108,7 +128,7 @@ download.addEventListener('click',async()=>{
  finally{download.disabled=false;}
 });
 const client=db();
-client?.auth?.onAuthStateChange?.((event)=>{if(event==='SIGNED_IN')setTimeout(load,300)});
+client?.auth?.onAuthStateChange?.((event)=>{if(event==='SIGNED_IN')setTimeout(load,300);if(event==='SIGNED_OUT'&&collapsible){++loadToken;resetSellerAgreement();}});
 if(!isAdmin){
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)load();});
  window.addEventListener('focus',()=>{if(!document.hidden)load();});
