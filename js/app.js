@@ -2779,7 +2779,7 @@
     </div>
     <button class="print" onclick="window.print()">Print / Save as PDF</button>
   </section>
-  <footer class="footer"><strong>LEOGO Customer Care</strong><br>Call: 0700 192 545 · WhatsApp: +254 700 192 545<br>leogodigitalmarket@gmail.com · leogodigitalmarket2@gmail.com</footer>
+  <footer class="footer"><strong>LEOGO Customer Care</strong><br>Call: 0700 192 545 · WhatsApp: +254 700 192 545<br>info@leogo.co.ke · support@leogo.co.ke</footer>
 </main>
 </body>
 </html>`;
