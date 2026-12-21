@@ -27,3 +27,6 @@ The worker uses Truehost only if both the admin selected that alias and all serv
 6. Rollback routing immediately by disabling LEOGO_TRUEHOST_SMTP_ENABLED or clearing selections; retain additive columns and audit history. Do not bulk-retry historical jobs.
 
 The outbox records the last attempted sender/provider (not provider-verified From header); counts reflect the final status of jobs with those attempt fields. Existing sent records are not rewritten.
+
+## Temporary support sender
+Before activating the intended notification/noreply aliases, LEOGO can route the known transactional events above through the actual support mailbox. Once port 465 and authenticated sending are verified, select support in admin, configure support@leogo.co.ke as the SMTP user, list support in the verified aliases and set LEOGO_TRUEHOST_SUPPORT_INTERIM=true. Enable the master gate only after successful staging delivery. Promotions and unknown event types are not redirected to support. When the other aliases are verified, remove the interim flag and select the intended routes. Supabase Auth remains untouched.

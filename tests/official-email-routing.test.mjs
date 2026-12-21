@@ -36,3 +36,16 @@ test('partner approvals use notification only after provider verification',()=>{
   assert.equal(pick(job,['support']).provider,'gmail_smtp');
   assert.equal(pick(job,['notification'],{LEOGO_TRUEHOST_VERIFIED_ALIASES:'support'}).provider,'gmail_smtp');
 });
+
+ test('temporary support covers known transactional categories only after explicit verification',()=>{
+  const interim={LEOGO_TRUEHOST_SUPPORT_INTERIM:'true',LEOGO_TRUEHOST_VERIFIED_ALIASES:'support'};
+  for(const job of [{kind:'order_created'},{kind:'pickup_station_ready'},{kind:'admin_security'},{kind:'admin_custom',purpose:'partner_approval'},{kind:'admin_custom'}]) {
+    assert.equal(pick(job,['support'],interim).sender,'support@leogo.co.ke');
+    assert.equal(pick(job,['notification'],interim).provider,'gmail_smtp');
+    assert.equal(pick(job,['support'],{...interim,LEOGO_TRUEHOST_SMTP_USER:'info@leogo.co.ke'}).provider,'gmail_smtp');
+    assert.equal(pick(job,['support'],{...interim,LEOGO_TRUEHOST_VERIFIED_ALIASES:'notification'}).provider,'gmail_smtp');
+  }
+  assert.equal(pick({kind:'admin_custom',purpose:'promotion'},['support'],interim).provider,'gmail_smtp');
+  assert.equal(pick({kind:'unknown'},['support'],interim).provider,'gmail_smtp');
+  assert.equal(pick({kind:'order_created'},['notification']).sender,'notification@leogo.co.ke');
+ });
