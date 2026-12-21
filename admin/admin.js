@@ -611,7 +611,47 @@
     if(dataPanel && !isSuperAdmin()) dataPanel.classList.remove('active');
   };
 
+  // Navigation only: never store credentials, records or unsaved form contents.
+  const adminRouteKey = 'leogo-admin-route-v1';
+  const clearAdminRoute = () => {
+    try { sessionStorage.removeItem(adminRouteKey); } catch (_) {}
+  };
+  const rememberAdminRoute = () => {
+    if (!state.user || !state.admin) return;
+    const view = $('.admin-panel.active')?.dataset.adminPanel;
+    if (!view) return;
+    const tab = view === 'settings' ? $('[data-settings-content].active')?.dataset.settingsContent || 'business' : '';
+    try {
+      sessionStorage.setItem(adminRouteKey, JSON.stringify({
+        userId: state.user.id, view, tab,
+        transport: view === 'transport' ? activeTransportSection : ''
+      }));
+    } catch (_) {}
+  };
+  const restoreAdminRoute = () => {
+    let saved;
+    try { saved = JSON.parse(sessionStorage.getItem(adminRouteKey) || 'null'); } catch (_) {}
+    const fallback = () => {
+      if (viewAllowed('dashboard')) { if ($('.admin-panel.active')?.dataset.adminPanel !== 'dashboard') changeView('dashboard'); }
+      else {
+        const permitted = $$('.admin-nav [data-admin-view]').find(button => !button.hidden &&
+          viewAllowed(button.dataset.adminView, button.dataset.settingsTab || ''));
+        if (permitted) changeView(permitted.dataset.adminView, permitted.dataset.settingsTab || '');
+      }
+    };
+    if (!saved || saved.userId !== state.user?.id) return fallback();
+    const { view, tab, transport } = saved;
+    if (typeof view !== 'string' || !$$('.admin-panel').some(panel => panel.dataset.adminPanel === view)) return fallback();
+    if (view === 'settings' && (typeof tab !== 'string' ||
+        !$$('[data-settings-content]').some(panel => panel.dataset.settingsContent === tab) ||
+        (['security','data'].includes(tab) && !isSuperAdmin()))) return fallback();
+    if (!viewAllowed(view, tab)) return fallback();
+    if (view === 'transport' && typeof transport === 'string' && Object.hasOwn(transportSectionMeta, transport)) activeTransportSection = transport;
+    changeView(view, tab);
+  };
+
   const showGate = (name) => {
+    $('#adminSessionChecking')?.setAttribute('hidden','');
     $('#adminAuthGate').hidden = name !== 'login';
     $('#adminAccessDenied').hidden = name !== 'denied';
     $('#adminApp').hidden = name !== 'app';
@@ -806,15 +846,33 @@
     renderAdminNotifications();
   });
 
+  let adminAuthGeneration = 0;
+  let lastVerifiedAdminUserId = null;
   const enterAdmin = async (user) => {
+    const generation = ++adminAuthGeneration;
+    let admin;
     try {
-      const admin = await verifyAdmin(user);
+      admin = await verifyAdmin(user);
+    } catch (error) {
+      if (generation !== adminAuthGeneration) return;
+      showGate('login');
+      setFormStatus($('#adminLoginStatus'), 'Admin access could not be verified. ' + friendlyError(error), 'error');
+      return;
+    }
+    if (generation !== adminAuthGeneration) return;
+    if (admin && lastVerifiedAdminUserId && lastVerifiedAdminUserId !== user.id) {
+      // A truly different verified Admin must start with a clean in-memory data model.
+      clearAdminRoute();
+      window.location.reload();
+      return;
+    }
+    if (admin) lastVerifiedAdminUserId = user.id;
+    try {
       resetAuditLog();
       state.user = user;
       state.admin = admin;
       publishAdminAccess();
       if (!admin) { showGate('denied'); return; }
-      showGate('app');
       const name = admin.display_name || user.email || 'LEOGO Admin';
       $('#adminDisplayName').textContent = name;
       $('#adminRole').textContent = admin.role.replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
@@ -823,13 +881,38 @@
       if($('#adminSecurityEmail')) $('#adminSecurityEmail').value=user.email||'';
       if($('#adminRecoveryDestination')) $('#adminRecoveryDestination').textContent=user.email||'No email on account';
       applyAdminNavigationPermissions();
+      restoreAdminRoute();
+      showGate('app');
       await loadAll();
+      if (generation !== adminAuthGeneration || !state.admin) return;
       startSystemMonitoringPolling();
       startAdminNotificationRealtime().catch((error)=>console.warn('Admin realtime notification startup failed:',error));
     } catch (error) {
-      showGate('denied');
-      globalStatus(friendlyError(error), 'error');
+      // Authorization succeeded. A module/network failure must not show a login or denied gate.
+      if (generation !== adminAuthGeneration) return;
+      if (state.admin) {
+        showGate('app');
+        globalStatus('Admin access verified; some data could not refresh. ' + friendlyError(error), 'error');
+      } else showGate('denied');
     }
+  };
+
+  // Routine token refresh and repeated SIGNED_IN events do not re-enter the Admin screen.
+  // A real sign-out or different account invalidates access immediately.
+  const handleAdminAuthEvent = (event, session) => {
+    const identityChanged = state.user && session?.user?.id && session.user.id !== state.user.id;
+    if (event !== 'SIGNED_OUT' && !identityChanged) return;
+    ++adminAuthGeneration;
+    if (!state.user && !state.admin) return;
+    state.admin = null;
+    state.user = null;
+    publishAdminAccess();
+    resetAuditLog();
+    closeModals();
+    showGate('login');
+    setFormStatus($('#adminLoginStatus'), 'Your Admin session ended or changed. Sign in securely to continue.');
+    // Do not call auth APIs while the SDK is dispatching its auth event.
+    setTimeout(() => { if (!state.admin) { stopAdminNotificationRealtime(); stopSupportChatPolling(); } }, 0);
   };
 
   const initializeAuth = async () => {
@@ -838,8 +921,9 @@
       setFormStatus($('#adminLoginStatus'), 'The secure connection could not load. Refresh this page.', 'error');
       return;
     }
-    const { data, error } = await db.auth.getSession();
-    if (error || !data.session?.user) {
+    db.auth.onAuthStateChange(handleAdminAuthEvent);
+    const { data, error } = await db.auth.getSession().catch(error => ({ data: null, error }));
+    if (error || !data?.session?.user) {
       showGate('login');
       return;
     }
@@ -4776,6 +4860,7 @@
     });
   };
 
+  window.leogoRefreshAdminCatalogue = () => adminHas('products.read') ? loadCatalogue() : Promise.resolve();
   const loadCatalogue = async () => {
     const productBox = $('#adminCatalogueProductList');
     const categoryBox = $('#adminCatalogueCategoryList');
@@ -7906,6 +7991,7 @@
       const buttonTarget=button.dataset.transportTarget||'providers';
       button.classList.toggle('active',buttonTarget===resolved);
     });
+    rememberAdminRoute();
   };
 
   const changeView = (view, settingsTab = '') => {
@@ -7968,6 +8054,7 @@
       loadStaffManagement().catch((error) => globalStatus('Staff directory could not load: '+friendlyError(error), 'error'));
     }
     if (view === 'settings') changeSettingsTab(settingsTab || 'business');
+    rememberAdminRoute();
     closeSidebar();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -7994,6 +8081,7 @@
     }
     if (tab === 'orders') loadOrderSettings().catch((error)=>setFormStatus($('#orderSettingsStatus'),friendlyError(error),'error'));
     if (tab === 'lipa') loadLipaPolePoleSettings().catch((error)=>setFormStatus($('#lipaPolePoleSettingsStatus'),friendlyError(error),'error'));
+    rememberAdminRoute();
   };
   const openSystemSettingsCard=(target)=>{
     const scrollTo=(selector)=>window.setTimeout(()=>$(selector)?.scrollIntoView({behavior:'smooth',block:'start'}),80);
@@ -8115,6 +8203,7 @@
     await recordAdminSecurityEvent('admin.security.all_sessions_revoked',{method:'manual'});
     const {error}=await db.auth.signOut({scope:'global'});
     if(error) throw error;
+    clearAdminRoute();
     stopAdminNotificationRealtime();
     state.admin=null;
     state.user=null;
@@ -8186,6 +8275,7 @@
       });
     });
     const signOut = async () => {
+      clearAdminRoute();
       await db?.auth.signOut();
       stopAdminNotificationRealtime();
       state.admin = null;
@@ -8541,6 +8631,13 @@
   };
 
   document.addEventListener('DOMContentLoaded', () => {
+    // Admin forms are handled by JS. If a missing handler or a runtime error leaves
+    // a submit unhandled, prevent a native page navigation and report the failure.
+    window.addEventListener('submit', event => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      globalStatus('This action could not start. Please retry; no page reload was performed.', 'error');
+    });
     bindEvents();
     initializeAuth();
     // Pickup Station receipt/handover events feed the Admin bell without requiring a manual refresh.
