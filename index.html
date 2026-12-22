@@ -737,7 +737,7 @@
       <div class="advertisement-body" id="advertisementBody"><p>Approved advertisement headlines, descriptions and promotional information written or uploaded by LEOGO Admin will be displayed in this large featured space.</p></div>
       <div class="advertisement-meta"><span>✓ Admin approved</span><span id="advertisementPeriod">✓ Poster and written information</span></div>
       <div id="advertEventActionButtons" class="advert-event-actions" hidden></div>
-      <div class="advertisement-actions"><a href="mailto:marketing@leogo.co.ke">Email advertising enquiries</a><a href="tel:0700192545">☎ Contact Us: 0700192545</a><button id="openAdvertRequest" type="button" aria-haspopup="dialog" aria-controls="advertRequestModal">Submit Advertisement Request</button></div>
+      <div class="advertisement-actions"><a href="mailto:marketing@leogo.co.ke">Email advertising enquiries</a><a aria-disabled="true">☎ Contact Us: <span data-public-contact="call_phone">Loading…</span></a><button id="openAdvertRequest" type="button" aria-haspopup="dialog" aria-controls="advertRequestModal">Submit Advertisement Request</button></div>
     </div>
   </article>
   <p class="advertisement-control-note">Only authorized LEOGO administrators can upload, publish, edit or remove advertisements shown here.</p>
@@ -1061,7 +1061,7 @@
     <p>Tell us what you want to advertise. LEOGO Admin will review the request before anything is published.</p>
     <form id="advertRequestForm" data-requires-auth>
       <label><span>Name</span><input id="advertRequestName" name="name" type="text" autocomplete="name" placeholder="Your full name" required></label>
-      <label><span>Phone number</span><input id="advertRequestPhone" name="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="e.g. 0700 192 545" required></label>
+      <label><span>Phone number</span><input id="advertRequestPhone" name="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="e.g. 0712 345 678" required></label>
       <label><span>What do you want to advertise?</span><textarea id="advertRequestDetails" name="advertisement" rows="5" maxlength="500" placeholder="Describe the business, product, service, event or announcement" required></textarea></label>
       <div class="advert-request-privacy">🔒 Your name, phone number and request details will be visible only to authorized LEOGO administrators during review.</div>
       <div class="advert-request-status" id="advertRequestStatus" aria-live="polite"></div>
@@ -1260,7 +1260,7 @@
             <aside class="aftersales-guide">
               <h4>How aftersales works</h4>
               <ol><li><b>1</b><span><strong>Select the activity</strong><small>Choose the related order, service or Transport &amp; Parcel Delivery booking.</small></span></li><li><b>2</b><span><strong>Describe the issue</strong><small>Add clear details and optional evidence.</small></span></li><li><b>3</b><span><strong>Admin review</strong><small>LEOGO customer care reviews and contacts the parties involved.</small></span></li><li><b>4</b><span><strong>Resolution recorded</strong><small>Track the case outcome from your dashboard.</small></span></li></ol>
-              <p>Support: <a href="tel:+254700192545">0700 192 545</a></p>
+              <p>Support: <a aria-disabled="true" data-public-contact="call_phone">Loading…</a></p>
             </aside>
           </div>
           <section class="customer-aftersales-history">
@@ -1590,7 +1590,7 @@
               <div class="premium-form-grid">
                 <label><span>Real name</span><input id="premiumRealName" type="text" autocomplete="name" minlength="2" maxlength="100" required></label>
                 <label><span>ID number</span><input id="premiumIdNumber" type="text" inputmode="numeric" minlength="5" maxlength="20" required></label>
-                <label><span>Phone number</span><input id="premiumPhone" type="tel" autocomplete="tel" inputmode="tel" placeholder="0700 192 545" required></label>
+                <label><span>Phone number</span><input id="premiumPhone" type="tel" autocomplete="tel" inputmode="tel" placeholder="0712 345 678" required></label>
                 <label><span>ID document image <small>(optional)</small></span><input id="premiumIdDocument" type="file" accept="image/jpeg,image/png,image/webp,application/pdf"><small>Private Admin verification only. Maximum 8 MB.</small></label>
                 <label><span>Passport-size photo <small>(optional)</small></span><input id="premiumPassportPhoto" type="file" accept="image/jpeg,image/png,image/webp"><small>Private Admin verification only. Maximum 5 MB.</small></label>
               </div>
@@ -1661,7 +1661,7 @@
             <div class="profile-progress"><i id="profileCompletionBar" style="width:0%"></i></div>
             <div class="profile-form-grid">
               <label><span>Full name</span><input id="profileFullName" name="full_name" type="text" autocomplete="name" placeholder="Customer name" minlength="2" maxlength="100" required></label>
-              <label><span>Phone number</span><input id="profilePhone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="0700 192 545" required></label>
+              <label><span>Phone number</span><input id="profilePhone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="0712 345 678" required></label>
               <label class="profile-wide"><span>Email address</span><input id="profileEmail" name="email" type="email" autocomplete="email" placeholder="Email address" readonly aria-readonly="true"></label>
               <label><span>County</span><select id="profileCounty" name="county" data-location-source="kenya-counties" required><option value="">Loading counties…</option></select></label>
               <label><span>Sub-County</span><select id="profileSubCounty" name="sub_county" data-location-source="kenya-subcounties" disabled required><option value="">Choose a county first</option></select></label>
@@ -1713,7 +1713,7 @@
                 </form>
                 <form class="auth-preview-form" id="customerRegisterForm" data-auth-panel="register">
                   <label><span>Full name</span><input id="registerFullName" name="full_name" type="text" autocomplete="name" placeholder="Your full name" minlength="2" required></label>
-                  <label><span>Phone number</span><input id="registerPhone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="0700 192 545" title="Required Kenyan mobile number; spaces are accepted" required></label>
+                  <label><span>Phone number</span><input id="registerPhone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="0712 345 678" title="Required Kenyan mobile number; spaces are accepted" required></label>
                   <label><span>Email address</span><input id="registerEmail" name="email" type="email" inputmode="email" autocomplete="email" placeholder="yourname@example.com" required></label>
                   <div class="profile-wide"><small>Optional delivery details — add these now to complete your customer profile automatically, or finish later in My Profile.</small></div>
                   <label><span>County <small>(optional)</small></span><select id="registerCounty" name="county" autocomplete="address-level1"><option value="">Select county</option></select></label>
@@ -1812,8 +1812,8 @@
   <div class="support-card">
     <div class="support-heading"><span>🎧</span><div><strong>LEOGO Customer Care Support</strong><small>Contact us when you need help, want to advertise or have a question.</small></div></div>
     <div class="support-grid">
-      <a href="mailto:info@leogo.co.ke"><span>✉️</span><div><small>General enquiries</small><strong data-support-field="primary_email">info@leogo.co.ke</strong></div></a>
-      <a href="mailto:support@leogo.co.ke"><span>✉️</span><div><small>Customer care</small><strong data-support-field="secondary_email">support@leogo.co.ke</strong></div></a>
+      <a href="mailto:info@leogo.co.ke"><span>✉️</span><div><small>General enquiries</small><strong data-public-contact="primary_email">info@leogo.co.ke</strong></div></a>
+      <a href="mailto:support@leogo.co.ke"><span>✉️</span><div><small>Customer care</small><strong data-public-contact="secondary_email">support@leogo.co.ke</strong></div></a>
       <a href="mailto:sales@leogo.co.ke"><span>✉️</span><div><small>Shopping and sales</small><strong>sales@leogo.co.ke</strong></div></a>
       <a href="mailto:aftersale@leogo.co.ke"><span>✉️</span><div><small>Returns, exchanges and after-sales</small><strong>aftersale@leogo.co.ke</strong></div></a>
       <a href="mailto:complaint@leogo.co.ke"><span>✉️</span><div><small>Complaints and escalations</small><strong>complaint@leogo.co.ke</strong></div></a>
@@ -1821,23 +1821,27 @@
       <a href="mailto:billing@leogo.co.ke"><span>✉️</span><div><small>Invoices and billing</small><strong>billing@leogo.co.ke</strong></div></a>
       <a href="mailto:finance@leogo.co.ke"><span>✉️</span><div><small>Finance, payments and refunds</small><strong>finance@leogo.co.ke</strong></div></a>
       <a href="mailto:credit@leogo.co.ke"><span>✉️</span><div><small>Credit-related enquiries only</small><strong>credit@leogo.co.ke</strong></div></a>
-      <a href="tel:0700192545"><span>☎️</span><div><small>Call</small><strong data-support-field="call_phone">0700192545</strong></div></a>
-      <a aria-disabled="true" target="_blank" rel="noopener noreferrer"><span>💬</span><div><small>WhatsApp</small><strong data-support-field="whatsapp_phone">+254 700 192 545</strong></div></a>
-      <a class="support-social" href="https://www.facebook.com/share/1cvK3Lk2tn/" target="_blank" rel="noopener noreferrer"><span>📘</span><div><small>Facebook</small><strong data-support-field="facebook_name" data-support-link-field="facebook_url">LEOGO DIGITAL MARKET</strong></div></a>
+      <a aria-disabled="true"><span>☎️</span><div><small>Call</small><strong data-public-contact="call_phone">Loading…</strong></div></a>
+      <a data-contact-optional hidden style="display:none" aria-disabled="true"><span>☎️</span><div><small>Alternative phone</small><strong data-public-contact="alternative_phone"></strong></div></a>
+      <a aria-disabled="true" target="_blank" rel="noopener noreferrer"><span>💬</span><div><small>WhatsApp</small><strong data-support-field="whatsapp_phone">Loading…</strong></div></a>
+      <a class="support-social" aria-disabled="true" target="_blank" rel="noopener noreferrer"><span>📘</span><div><small>Facebook</small><strong data-public-contact="facebook_name" data-contact-social="facebook">LEOGO DIGITAL MARKET</strong></div></a>
       <a class="support-social" href="https://www.facebook.com/share/1EdcnFUnKk/" target="_blank" rel="noopener noreferrer"><span>📘</span><div><small>Facebook Profile</small><strong>Leogo KE</strong></div></a>
-      <a class="support-social" href="https://www.tiktok.com/@leogo.digital.mar" target="_blank" rel="noopener noreferrer"><span>🎵</span><div><small>TikTok</small><strong data-support-field="tiktok_name" data-support-link-field="tiktok_url">LEOGO DIGITAL MARKET</strong></div></a>
+      <a class="support-social" aria-disabled="true" target="_blank" rel="noopener noreferrer"><span>🎵</span><div><small>TikTok</small><strong data-public-contact="tiktok_name" data-contact-social="tiktok">Loading…</strong></div></a>
+      <a class="support-social" data-contact-optional hidden style="display:none" aria-disabled="true" target="_blank" rel="noopener noreferrer"><span>📷</span><div><small>Instagram</small><strong data-public-contact="instagram_name" data-contact-social="instagram"></strong></div></a>
     </div>
+    <p data-contact-optional hidden style="display:none">Office: <span data-public-contact="physical_address"></span></p>
+    <p data-contact-optional hidden style="display:none">Working hours: <span data-public-contact="working_hours"></span></p>
   </div>
 </section>
 <footer class="site-footer"><strong>LEOGO DIGITAL MARKET</strong><p>Everything you need. Delivered.</p><a href="partner/" style="display:inline-block;margin:6px 12px 6px 0;font-weight:800;color:#ff7200">Join LEOGO as a Partner →</a><a href="/seo-catalogue/" style="display:inline-block;margin:6px 12px 6px 0;font-weight:800;color:#ff7200">Browse product catalogue →</a><a href="/return-policy/" style="display:inline-block;margin:6px 12px 6px 0;font-weight:800;color:#ff7200">Returns &amp; Refunds</a><small>From the Market To Your Comfort.</small></footer><script src="js/vendor/supabase-2.116.0.min.js?v=pickup-station-1" defer></script>
-  <script src="js/runtime-monitor.js?v=diagnosis-safety-1" defer></script><script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js" defer></script><script src="js/public-image-optimization.js?v=1" defer></script><script src="js/app.js?v=route-delivery-20261222" defer></script><script src="js/auth.js?v=advertisement-runtime-bridge-1" defer></script><script src="js/whatsapp-contact.js?v=dynamic-whatsapp-20261023" defer></script><script src="js/seasonal-themes.js?v=3" defer></script><script src="js/theme.js?v=seasonal-schedules-1" defer></script><script src="js/payments.js?v=account-instructions-20261030" defer></script><script src="js/accommodation.js?v=booking-history-runtime-20261019" defer></script><script src="js/cyber.js?v=account-instructions-20261030" defer></script><script src="js/health.js?v=health-stale-reload-20261019" defer></script><script src="js/health-specialist.js?v=health-loading-stability-20261017" defer></script><script src="js/shipping-moq.js?v=zone-fee-eta-1" defer></script><script src="js/delivery-eta.js?v=zone-fee-eta-1" defer></script><script src="js/wallet.js?v=portrait-statement-2" defer></script>
+  <script src="js/runtime-monitor.js?v=diagnosis-safety-1" defer></script><script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js" defer></script><script src="js/public-image-optimization.js?v=1" defer></script><script src="js/app.js?v=public-contact-20261222" defer></script><script src="js/auth.js?v=advertisement-runtime-bridge-1" defer></script><script src="js/public-business-contact.js?v=1" defer></script><script src="js/whatsapp-contact.js?v=public-contact-20261222" defer></script><script src="js/seasonal-themes.js?v=3" defer></script><script src="js/theme.js?v=seasonal-schedules-1" defer></script><script src="js/payments.js?v=account-instructions-20261030" defer></script><script src="js/accommodation.js?v=booking-history-runtime-20261019" defer></script><script src="js/cyber.js?v=account-instructions-20261030" defer></script><script src="js/health.js?v=health-stale-reload-20261019" defer></script><script src="js/health-specialist.js?v=health-loading-stability-20261017" defer></script><script src="js/shipping-moq.js?v=zone-fee-eta-1" defer></script><script src="js/delivery-eta.js?v=zone-fee-eta-1" defer></script><script src="js/wallet.js?v=public-contact-20261222" defer></script>
 <script src="js/referrals.js?v=referral-share-earn-v1" defer></script><script src="js/vacant-houses.js?v=property-card-fix-20261125" defer></script><script src="js/loans.js?v=rent-advance-requests-1" defer></script><script src="js/feedback-testimonials.js?v=feedback-testimonials-v1" defer></script><script src="js/assisted-shopping.js?v=diagnosis-safety-1" defer></script><script src="js/advert-event-actions.js?v=account-instructions-20261030" defer></script><script src="js/premium.js?v=account-instructions-20261030" defer></script><script src="js/notifications.js?v=wallet-notifications-1" defer></script><script src="js/customer-message-preferences.js?v=customer-messaging-v1" defer></script><script src="js/aftersales-negotiation.js?v=exchange-single-card-1" defer></script>
 <script src="js/rent-pole-pole.js?v=rent-installment-floor-20261123" defer></script>
 <script src="js/rent-pole-pole-workflow.js?v=workflow-v2" defer></script>
 <script src="js/customer-aftersales-unified-history.js?v=case-link-stability-20261017" defer></script>
   <script src="js/customer-traffic.js?v=privacy-analytics-20261022" defer></script>
   <script src="js/ga4-analytics.js?v=footer-preferences-20261116" data-measurement-id="G-7D8FPNLPJQ" defer></script>
-  <script src="js/wallet-statement-pdf.js?v=portrait-statement-2" defer></script>
+  <script src="js/wallet-statement-pdf.js?v=public-contact-20261222" defer></script>
 <script src="js/system-category-images.js?v=1" defer></script>
 <script src="/js/pwa-install.js?v=install-prompt-v2" defer></script>
 <script src="js/route-delivery.js?v=route-pricing-1" defer></script>

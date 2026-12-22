@@ -43,4 +43,8 @@
   link?.addEventListener('click',event=>{event.preventDefault();open();});
   refresh();
   window.addEventListener('pageshow',refresh);
+  if(link){
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refresh();});
+    window.setInterval(()=>{if(!document.hidden)void refresh();},60000);
+  }
 })();
