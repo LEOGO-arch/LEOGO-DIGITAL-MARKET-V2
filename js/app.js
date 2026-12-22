@@ -3503,6 +3503,7 @@
       '</div>'+
       '<div class="live-product-body">'+
         '<h3>'+receiptEscape(product.product_name)+'</h3>'+
+        '<p class="live-product-seller" data-product-dispatch-county>'+(product.dispatch_county?'Dispatched from: '+receiptEscape(product.dispatch_county)+' County':product.seller_registered_county?'Seller location: '+receiptEscape(product.seller_registered_county)+' County (dispatch unconfirmed)':'Dispatch location not specified')+'</p>'+
         (modeBadges?'<div class="live-product-mode-badges">'+modeBadges+'</div>':'')+
         (flashActive?'<span class="live-flash-sale-badge">⚡ FLASH SALE</span>':'')+
         '<div class="live-product-compact-price"><strong data-live-product-price>'+money(cardPrice)+'</strong>'+(flashActive?'<del>'+money(localPrice)+'</del>':'')+'</div>'+

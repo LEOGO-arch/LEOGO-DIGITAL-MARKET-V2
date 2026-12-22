@@ -17,3 +17,17 @@ assert.equal(quoteText(null),'');
 console.log('Route delivery UI: package conversion, validation, local preservation and quote rendering passed.');
 assert.equal(durationText(30,60),'30–60 minutes');
 assert.equal(durationText(60,180),'1–3 hours');
+
+// The public card renders this before its hidden details and without a buyer location.
+const appSource=require('node:fs').readFileSync(require('node:path').join(__dirname,'../js/app.js'),'utf8');
+const dispatchLine=appSource.split('\n').find(line=>line.includes('data-product-dispatch-county'));
+assert.ok(dispatchLine);
+assert.ok(appSource.indexOf(dispatchLine)<appSource.indexOf('data-product-details hidden',appSource.indexOf(dispatchLine)));
+const escapeExpression=appSource.match(/const receiptEscape = ([\s\S]*?)\);\n/)[1]+')';
+const escapeValue=new Function('return '+escapeExpression)();
+const renderDispatch=new Function('product','receiptEscape','return '+dispatchLine.trim().slice(0,-1));
+assert.match(renderDispatch({dispatch_county:'Nairobi',seller_registered_county:'Siaya'},escapeValue),/Dispatched from: Nairobi County/);
+assert.match(renderDispatch({seller_registered_county:'Siaya'},escapeValue),/Seller location: Siaya County \(dispatch unconfirmed\)/);
+assert.match(renderDispatch({},escapeValue),/Dispatch location not specified/);
+assert.match(renderDispatch({dispatch_county:'<script>'},escapeValue),/&lt;script&gt;/);
+console.log('Public dispatch label: product origin priority, legacy fallback and escaping passed.');
