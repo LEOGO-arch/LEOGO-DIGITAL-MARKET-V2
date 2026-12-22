@@ -28,7 +28,7 @@ function loadStyle(){
 function locationValue(ids){
   for(const id of ids){
     const element=$(id);
-    const value=element?.value||element?.textContent;
+    const value=element&&'value' in element?element.value:element?.textContent;
     if(String(value||'').trim())return String(value).trim();
   }
   return '';
@@ -132,13 +132,40 @@ function localDeliveryFeeHtml(product){
     rate('Outside town',rates.outside_town_fee_kes,'outside','+')+
   '</div>';
 }
+// The date below is an advisory estimate, not the route quote or a checkout charge.
+function deliveryCountyValue(){
+  for(const id of ['#checkoutCounty','#profileCounty','#customerCounty']){
+    const el=$(id);
+    if(!el)continue;
+    const value='value' in el?el.value:el.textContent;
+    if(!String(value||'').trim())continue;
+    return String(el.selectedOptions?.[0]?.textContent||value).trim();
+  }
+  return '';
+}
+function localProductEtaLabel(productId,originCounty,customerCounty,zone,base=new Date()){
+  const api=window.leogoDeliveryEta;
+  const normCounty=value=>norm(value).replace(/\s+county$/,'');
+  if(!customerCounty){
+    const estimate=api?.zoneEstimate?.(productId,'inter_county');
+    return estimate?'Inter-county delivery estimate: '+estimate.label+' (route dependent). Select your delivery county for dates.':'Select your delivery county for an approximate date.';
+  }
+  if(!originCounty)return 'Dispatch county needs confirmation before a delivery date can be estimated.';
+  const crossCounty=normCounty(originCounty)!==normCounty(customerCounty);
+  if(!crossCounty&&!zone)return 'Same-county delivery: choose your delivery area for the expected date.';
+  const route=crossCounty?'inter_county':zone;
+  const range=api?.zoneEstimate?.(productId,route);
+  if(!range||!api?.kenyaDate)return 'Loading LEOGO delivery timeline…';
+  const from=api.kenyaDate(base,range.minMinutes),to=api.kenyaDate(base,range.maxMinutes);
+  const label=crossCounty?'Inter-county delivery estimate: ':'Same-county delivery estimate: ';
+  return label+range.label+' ('+from+(from===to?'':' – '+to)+')'+(crossCounty?' (route dependent)':'');
+}
 // Admin-range product dates are also refreshed after the delivery configuration loads.
 document.addEventListener('leogo:delivery-estimates-ready',()=>{
   document.querySelectorAll('[data-admin-product-eta]').forEach(node=>{
-    const county=locationValue(['#checkoutCounty','#profileCounty','#customerCounty']);
-    const zone=locationValue(['#checkoutDeliveryZone'])||'outside';
-    const result=window.leogoDeliveryEta?.productEstimate?.(node.dataset.adminProductEta,county,zone);
-    node.textContent=result?.label||(county?'LEOGO delivery estimate unavailable.':'Select your delivery location for an approximate date.');
+    const county=deliveryCountyValue();
+    const zone=locationValue(['#checkoutDeliveryZone']);
+    node.textContent=localProductEtaLabel(node.dataset.adminProductEta,node.dataset.dispatchCounty,county,zone);
   });
 });
 // Update rate labels after Admin timelines arrive, even when product details rendered first.
@@ -160,16 +187,17 @@ function detailsHtml(product){
   const internationalEnabled=hasProfile ? Boolean(profile.international_order_enabled) : legacyInternational;
   const moqEnabled=hasProfile ? Boolean(profile.moq_enabled) : Boolean(campaign);
   const blocks=[];
-  const customerCounty=locationValue(['#checkoutCounty','#profileCounty','#customerCounty']);
-  const zone=locationValue(['#checkoutDeliveryZone'])||'outside';
-  const localEta=window.leogoDeliveryEta?.productEstimate?.(product.id,customerCounty,zone);
+  const customerCounty=deliveryCountyValue();
+  const zone=locationValue(['#checkoutDeliveryZone']);
+  const originCounty=product.dispatch_county||product.seller_registered_county||'';
+  const localEta=localProductEtaLabel(product.id,originCounty,customerCounty,zone);
 
   if(localAvailable){
     const localPrice=profile.local_price_kes??product.price_kes;
     blocks.push(
       '<div class="product-public-mode local">'+
         '<div class="product-public-mode-head"><b>📍 Available Locally</b><strong>'+money(localPrice)+'</strong></div>'+
-        ('<small data-admin-product-eta="'+esc(product.id)+'">'+esc(localEta?.label||(customerCounty?'Loading LEOGO delivery timeline…':'Select your delivery location for an approximate date.'))+'</small>')+
+        ('<small data-admin-product-eta="'+esc(product.id)+'" data-dispatch-county="'+esc(originCounty)+'">'+esc(localEta)+'</small>')+
         localDeliveryFeeHtml(product)+
       '</div>'
     );
@@ -185,7 +213,7 @@ function detailsHtml(product){
         '<div class="product-public-mode-head"><b>🌍 International Order</b><strong>'+money(landed)+'</strong></div>'+
         '<small>Item '+money(itemPrice)+' + freight to '+esc(profile.distribution_center||'LEOGO Distribution Center — Nairobi')+' '+money(centerFee)+'</small>'+
         (origin?'<small>Ships from '+esc(origin)+'</small>':'')+
-        (window.leogoDeliveryEta?.estimate(product.id,customerCounty,zone,new Date(),'international')?'<small>'+esc(window.leogoDeliveryEta.estimate(product.id,customerCounty,zone,new Date(),'international').label)+'</small>':profile.international_expected_delivery_date?'<small>Legacy estimated date: '+fmtDate(profile.international_expected_delivery_date)+'</small>':'')+
+        (window.leogoDeliveryEta?.estimate(product.id,customerCounty,zone||'outside',new Date(),'international')?'<small>'+esc(window.leogoDeliveryEta.estimate(product.id,customerCounty,zone||'outside',new Date(),'international').label)+'</small>':profile.international_expected_delivery_date?'<small>Legacy estimated date: '+fmtDate(profile.international_expected_delivery_date)+'</small>':'')+
         '<small>Local delivery from LEOGO to you is calculated separately using the system delivery rules.</small>'+
       '</div>'
     );
@@ -451,7 +479,7 @@ const init=()=>{
   $('#groupJoinForm')?.addEventListener('submit',submitJoin);
 
   document.addEventListener('change',event=>{
-    if(['profileCounty','profileEstate','checkoutCounty','checkoutEstate'].includes(event.target.id))refreshEstimates();
+    if(['profileCounty','profileEstate','checkoutCounty','checkoutEstate','checkoutDeliveryZone'].includes(event.target.id))refreshEstimates();
   });
 
   document.addEventListener('click',event=>{
