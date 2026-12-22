@@ -2730,6 +2730,9 @@
 
   const buildBrandedReceiptHtml = async () => {
     const logoDataUrl = await getReceiptLogoDataUrl();
+    const care = await window.leogoPublicContact?.forPrint() || {};
+    const careLine = [care.phone && "Call: "+care.phone, care.whatsapp && "WhatsApp: "+care.whatsapp].filter(Boolean).join(" · ");
+    const careEmails = [...new Set([care.generalEmail,care.email].filter(Boolean))].join(" · ");
     const receiver = document.getElementById('checkoutReceiverName')?.value || 'Customer';
     const contact = document.getElementById('checkoutContactNumber')?.value || 'Not provided';
     const locationLink = document.getElementById('checkoutLocationLink')?.value || '';
@@ -2805,7 +2808,7 @@
     </div>
     <button class="print" onclick="window.print()">Print / Save as PDF</button>
   </section>
-  <footer class="footer"><strong>LEOGO Customer Care</strong><br>Call: 0700 192 545 · WhatsApp: +254 700 192 545<br>info@leogo.co.ke · support@leogo.co.ke</footer>
+  <footer class="footer"><strong>LEOGO Customer Care</strong><br>${receiptEscape(careLine || "Contact details at leogo.co.ke")}<br>${receiptEscape(careEmails || "leogo.co.ke")}</footer>
 </main>
 </body>
 </html>`;

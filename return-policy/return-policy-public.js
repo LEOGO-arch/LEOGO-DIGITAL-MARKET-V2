@@ -37,7 +37,9 @@
      const policy=await response.json();
      if(!policy || Number(policy.publication_version)<=1 || typeof policy.body!=='string'||!policy.title||!policy.summary)return;
      const body=document.getElementById('returnPolicyDynamic');
-     body.replaceChildren(build(policy.body));
+     // Replace legacy support number in the published display only; preserve the stored policy.
+     const care=await window.leogoPublicContact?.forPrint()||{};
+     body.replaceChildren(build(policy.body.replace(/0700\s?192\s?545|\+?254\s?700\s?192\s?545/g,care.phone||'the current number at leogo.co.ke')));
      document.getElementById('returnPolicyPublicTitle').textContent=policy.title;
      document.getElementById('returnPolicyPublicMeta').textContent='Effective date: '+
        new Date(policy.effective_date+'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'})+

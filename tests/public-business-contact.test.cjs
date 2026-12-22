@@ -1,0 +1,21 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync('js/public-business-contact.js','utf8');
+const make=(field,social)=>{const attrs={};const link={setAttribute:(k,v)=>attrs[k]=v,removeAttribute:k=>delete attrs[k]};return {dataset:{publicContact:field,contactSocial:social},attrs,closest:s=>s==='a'?link:null};};
+const call=make('call_phone'), second=make('call_phone'), mail=make('secondary_email'), facebook=make('facebook_name','facebook');
+const nodes=[call,second,mail,facebook];let row={customer_support_contact:'0187480496',primary_phone:'0700000000',whatsapp_number:'+254187480496',secondary_email:'support@leogo.co.ke',facebook_name:'LEOGO',facebook_url:'https://www.facebook.com/leogo'},fail=false;
+const window={addEventListener(){},setInterval(){}};
+const document={querySelectorAll:()=>nodes,querySelector:()=>call,addEventListener(){}};
+const context={window,document,URL,AbortController,setTimeout,clearTimeout,fetch:async(url,options)=>{assert.match(url,/get_public_business_contact$/);assert.equal(options.cache,'no-store');return {ok:!fail,json:async()=>row};}};
+vm.runInNewContext(source,context);
+(async()=>{
+  await window.leogoPublicContact.refresh();
+  assert.equal(call.textContent,'0187480496');assert.equal(second.attrs.href,'tel:+254187480496');
+  assert.equal(mail.attrs.href,'mailto:support@leogo.co.ke');assert.equal(facebook.attrs.href,'https://www.facebook.com/leogo');
+  let print=await window.leogoPublicContact.forPrint();assert.equal(print.phone,'0187480496');assert.equal(print.whatsapp,'+254187480496');
+  row={customer_support_contact:'',primary_phone:'0712345678',secondary_email:'bad?bcc=x@y.com',facebook_url:'https://facebook.com.evil.example/'};
+  await window.leogoPublicContact.refresh();assert.equal(call.textContent,'0712345678');assert.equal(call.attrs.href,'tel:+254712345678');assert.equal(mail.attrs.href,undefined);assert.equal(facebook.attrs.href,undefined);
+  fail=true;await window.leogoPublicContact.refresh();assert.equal(call.attrs.href,undefined);assert.match(call.textContent,/unavailable/);
+  const index=fs.readFileSync('index.html','utf8');assert.doesNotMatch(index,/0700192545|254700192545|0700 192 545/);assert.match(index,/public-business-contact\.js/);
+  const sql=fs.readFileSync('supabase/migrations/20261222220000_public_business_contact.sql','utf8');assert.doesNotMatch(sql,/'(?:tax_number|registration_number|updated_by|currency_code)'/);assert.match(sql,/revoke all on function/);
+  console.log('PASS: latest contact across links, print, local/international normalization, unsafe links rejected, offline disables stale contacts, public allowlist');
+})().catch(e=>{console.error(e);process.exitCode=1});

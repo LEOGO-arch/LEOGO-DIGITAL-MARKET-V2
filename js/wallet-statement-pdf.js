@@ -1,8 +1,6 @@
 // Presentation only: cash/reward balances, fees and transaction rows come from the existing wallet ledger.
 (() => {
   'use strict';
-  const carePhone='0700 192 545';
-  const careEmail='leogodigitalmarket@gmail.com';
   const navy=[12,31,66], orange=[245,111,22], pale=[244,248,253], grey=[95,109,129];
   const number=value=>Number(value||0).toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2});
   const signed=(credit,debit)=>{
@@ -42,6 +40,8 @@
     if(!jsPDF)throw new Error('PDF printing library is unavailable. Refresh and try again.');
     const pdf=new jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
     const logo=await loadLogo();
+    const care=await window.leogoPublicContact?.forPrint()||{};
+    const careText=[care.phone,care.email].filter(Boolean).join('  |  ')||'leogo.co.ke';
     const width=210,left=12,right=198,bottom=279;
     const columns=[
       {name:['Date &','Time'],x:13,w:26},
@@ -67,7 +67,7 @@
     };
     const footer=(page,total)=>{
       line(285);
-      put('LEOGO DIGITAL MARKET  |  Customer Care: '+carePhone+'  |  '+careEmail,12,290,6.6,grey);
+      put('LEOGO DIGITAL MARKET  |  Customer Care: '+careText,12,290,6.6,grey);
       put('Page '+page+' of '+total,198,290,6.6,grey,'normal','right');
       put('Balance C/F is in KSh for Cash and points for Rewards. Rewards are not withdrawable savings.',12,294,6,grey);
     };
