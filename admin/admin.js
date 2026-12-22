@@ -3984,6 +3984,9 @@
     if($('#printOrderDeliverySummary')) $('#printOrderDeliverySummary').disabled=false;
     $('#adminOrderDetailTitle').textContent=order.order_reference||'Order Details';
     $('#adminOrderDetailSubtitle').textContent=formatDate(order.created_at,true)+' · '+orderStatusLabel(order.order_status);
+    let routeDetail=$('#adminOrderRoutePricing');
+    if(!routeDetail){routeDetail=document.createElement('p');routeDetail.id='adminOrderRoutePricing';$('#adminOrderDetailSubtitle').after(routeDetail);}
+    void window.leogoRouteDelivery?.orderSummary(routeDetail,order.id,db);
     setFormStatus($('#adminOrderDetailStatus'));
 
     const locationUrl=safeHttpUrl(order.location_link);

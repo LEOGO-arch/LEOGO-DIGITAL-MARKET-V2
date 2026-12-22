@@ -423,7 +423,7 @@ function render(){
       ? '<label class="rider-cod-confirm"><input type="checkbox" data-cod-payment-confirmed><span>I confirm the full '+esc(money(job.external_amount_due_kes??job.grand_total_kes))+' COD payment has been collected from the customer.</span></label>'
       : '';
 
-    return '<article class="rider-job'+(qrOrder&&job.order_id===qrOrder?' qr-target':'')+'" data-order-id="'+esc(job.order_id)+'"><header><div><strong>'+esc(job.order_reference)+'</strong>'+(qrOrder&&job.order_id===qrOrder?'<b class="qr-order-chip">QR ORDER</b>':'')+'<small>Assigned '+
+    return '<article class="rider-job'+(qrOrder&&job.order_id===qrOrder?' qr-target':'')+'" data-route-order-id="'+esc(job.order_id)+'" data-order-id="'+esc(job.order_id)+'"><header><div><strong>'+esc(job.order_reference)+'</strong>'+(qrOrder&&job.order_id===qrOrder?'<b class="qr-order-chip">QR ORDER</b>':'')+'<small>Assigned '+
       fmt(job.assigned_at)+'</small></div><span class="job-status">'+esc(deliveryStatusLabel(job.status).toUpperCase())+
       '</span></header><div class="job-body">'+codWarning+'<div class="job-grid"><div><small>CUSTOMER</small><strong>'+
       esc(job.customer_name)+'</strong><span>'+esc(job.customer_phone)+'</span></div><div><small>DELIVERY ADDRESS</small><strong>'+
@@ -444,6 +444,7 @@ function render(){
         :waitingMessage?'<strong class="waiting">'+esc(waitingMessage)+'</strong>'
         :'<strong class="done">✓ Delivery completed</strong>')+'</div></article>';
   }).join(''):'<div class="empty">No delivery jobs in this view.</div>';
+  window.leogoRouteDelivery?.enhanceOrders($('#riderJobList'),client);
 
   $$('[data-save-rider-note]').forEach(button=>button.addEventListener('click',async()=>{
     const card=button.closest('.rider-job');

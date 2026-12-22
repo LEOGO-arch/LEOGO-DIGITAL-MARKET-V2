@@ -1832,6 +1832,14 @@
   let promotionQuoteValue=null;
   let promotionQuoteAt=0;
   const promotionNode=(id)=>document.getElementById(id);
+  function renderCartRouteQuote(quote,message=''){
+    if(!cartShellItems)return;
+    let node=promotionNode('cartRouteDeliverySummary');
+    if(!node){node=document.createElement('p');node.id='cartRouteDeliverySummary';node.setAttribute('role','status');cartShellItems.append(node);}
+    if(message){node.hidden=false;node.textContent=message;return;}
+    node.hidden=!quote?.applies;
+    window.leogoRouteDelivery?.renderQuote(node,quote);
+  }
   async function refreshMarketplacePromotionQuote(force=false) {
     const client=window.leogoAuth?.client;
     if(!client||!window.leogoAuth?.isAuthenticated?.()||!testCart.length||
@@ -1839,6 +1847,8 @@
       promotionQuoteKey='';promotionQuoteValue=null;
       promotionNode('checkoutMarketDaySavingsRow')?.setAttribute('hidden','');
       promotionNode('checkoutLeogoDeliveryOfferRow')?.setAttribute('hidden','');
+      promotionNode('checkoutRouteDeliverySummary')?.setAttribute('hidden','');
+      renderCartRouteQuote(null);
       return null;
     }
     const args={
@@ -1846,6 +1856,7 @@
       p_delivery_zone:checkoutDeliveryZone.value,p_county:checkoutCounty?.value||null,
       p_sub_county:checkoutSubCounty?.value||null,
       p_estate:promotionNode('checkoutEstate')?.value.trim()||null,
+      p_location_link:promotionNode('checkoutLocationLink')?.value.trim()||checkoutCoordinates?.value.trim()||null,
       p_pickup_station_id:checkoutDeliveryZone.value==='pickup'?selectedPickupStation()?.id||null:null
     };
     if(args.p_delivery_zone==='pickup'&&!args.p_pickup_station_id)return null;
@@ -1859,10 +1870,25 @@
     if(request!==promotionQuoteRequest)return null;
     if(error||!data){
       promotionQuoteKey='';promotionQuoteValue=null;
-      if(quoteStatus)quoteStatus.textContent='Live promotional total is temporarily unavailable. Please retry before paying.';
+      if(quoteStatus)quoteStatus.textContent=error?.message||'Live checkout total is temporarily unavailable. Please retry before paying.';
+      promotionNode('checkoutRouteDeliverySummary')?.setAttribute('hidden','');
+      renderCartRouteQuote(null,error?.message||'Delivery quote unavailable. Select a delivery location and retry before payment.');
       return null;
     }
     promotionQuoteKey=key;promotionQuoteValue=data;promotionQuoteAt=Date.now();
+    let routeSummary=promotionNode('checkoutRouteDeliverySummary');
+    if(!routeSummary&&data.route_delivery?.applies){
+      routeSummary=document.createElement('div');
+      routeSummary.id='checkoutRouteDeliverySummary';
+      routeSummary.setAttribute('role','status');
+      routeSummary.style.cssText='padding:10px 12px;border-radius:10px;background:#eef7ff;color:#173760;overflow-wrap:anywhere';
+      checkoutDeliveryFeeValue?.closest('.checkout-total-row')?.parentElement?.append(routeSummary);
+    }
+    if(routeSummary){
+      routeSummary.hidden=!data.route_delivery?.applies;
+      window.leogoRouteDelivery?.renderQuote(routeSummary,data.route_delivery);
+    }
+    renderCartRouteQuote(data.route_delivery);
     const savings=Math.max(0,Number(data.discount_kes||0));
     const subsidy=Math.max(0,Number(data.leogo_delivery_subsidy_kes||0));
     const show=(id,on)=>{const n=promotionNode(id);if(n)n.hidden=!on;};
@@ -5140,6 +5166,11 @@
       expanded.hidden=!willOpen;
       toggleButton.setAttribute('aria-expanded',String(willOpen));
       toggleButton.innerHTML=willOpen?'Hide Order Updates <span>⌃</span>':'View Order Updates <span>⌄</span>';
+      if(willOpen){
+        let routeDetail=expanded.querySelector('[data-order-route-pricing]');
+        if(!routeDetail){routeDetail=document.createElement('p');routeDetail.dataset.orderRoutePricing='';expanded.prepend(routeDetail);}
+        void window.leogoRouteDelivery?.orderSummary(routeDetail,card.dataset.customerOrderId);
+      }
       if(willOpen) window.setTimeout(()=>expanded.scrollIntoView({behavior:'smooth',block:'nearest'}),40);
       return;
     }

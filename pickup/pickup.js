@@ -191,7 +191,7 @@ const openParcelAction=(mode,reference)=>{
 const renderParcels=()=>{
   const rows=filteredParcels();
   $('#parcelList').innerHTML=rows.length?rows.map(p=>`
-    <article class="parcel-row">
+    <article class="parcel-row" data-route-order-id="${esc(p.order_id)}">
       <header><div><strong>${esc(p.order_reference)}</strong><p>${esc(p.customer_name)} · ${esc(p.customer_phone)}</p></div><span class="pill ${esc(p.parcel_status)}">${esc(parcelStatusLabel(p.parcel_status))}</span></header>
       <p><b>Items:</b> ${esc(p.item_summary)}<br><b>Seller:</b> ${esc(p.seller_names)}<br><b>Payment:</b> ${esc(paymentLabel(p.payment_status))} · <b>Total:</b> ${esc(money(p.grand_total_kes))}${Number(p.reward_points_redeemed_kes||0)>0?' · <b>Points:</b> '+esc(money(p.reward_points_redeemed_kes))+' · <b>Other payment:</b> '+esc(money(p.external_amount_due_kes)):''}</p>
       <small>Booked ${esc(fmt(p.booked_at))}${p.arrived_at?' · Rider delivered '+esc(fmt(p.arrived_at)):''}${p.received_at?' · Station received '+esc(fmt(p.received_at)):''}${p.handed_over_at?' · Collected '+esc(fmt(p.handed_over_at)):''}</small>
@@ -203,6 +203,7 @@ const renderParcels=()=>{
       </div>
     </article>`).join(''):'<div class="compact-row"><strong>No parcels match this view.</strong><p>Refresh or change the filter.</p></div>';
 
+  window.leogoRouteDelivery?.enhanceOrders($('#parcelList'),client);
   $$('[data-track]').forEach(b=>b.addEventListener('click',()=>{showView('operations');$('#lookupCode').value=b.dataset.track;lookupParcel(b.dataset.track);}));
   $$('[data-receive]').forEach(b=>b.addEventListener('click',()=>openParcelAction('receive',b.dataset.receive)));
   $$('[data-handover]').forEach(b=>b.addEventListener('click',()=>openParcelAction('handover',b.dataset.handover)));

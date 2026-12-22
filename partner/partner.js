@@ -1511,6 +1511,17 @@ function renderSellerOrders(){
     return '<article class="seller-order-card" data-order-reference="'+escapeHtml(o.order_reference)+'" data-seller-order-id="'+escapeHtml(o.seller_order_id)+'" data-order-status="'+escapeHtml(o.fulfilment_status)+'"><header><div><span>'+escapeHtml(o.order_reference)+'</span><h4>'+escapeHtml(o.receiver_name)+'</h4><small>'+formatDate(o.created_at)+'</small></div><div><b class="order-status '+escapeHtml(o.fulfilment_status)+'">'+escapeHtml(o.fulfilment_status.replaceAll('_',' ').toUpperCase())+'</b><b class="payment-status">'+escapeHtml(orderPaymentLabel(o.payment_status))+'</b></div></header><div class="seller-order-body"><ul>'+items+'</ul><div class="seller-order-meta"><span><small>Seller subtotal</small><strong>'+money(o.seller_subtotal_kes)+'</strong></span><span><small>Customer phone</small><strong>'+escapeHtml(o.contact_number)+'</strong></span><span><small>Delivery</small><strong>'+escapeHtml(sellerOrderAddress(o))+'</strong></span><span><small>Order status</small><strong>'+escapeHtml((o.order_status||'').replaceAll('_',' ').toUpperCase())+'</strong></span><span><small>LEOGO Rider</small><strong>'+escapeHtml(o.rider_name||'Awaiting assignment')+'</strong></span><span><small>Delivery status</small><strong>'+escapeHtml((o.delivery_status||'awaiting_assignment').replaceAll('_',' ').toUpperCase())+'</strong></span></div></div><footer>'+next+(o.fulfilment_status==='packed_ready'&&o.delivery_status!=='picked_up'?'<strong>Waiting for assigned LEOGO rider pickup</strong>':'')+(o.fulfilment_status==='delivered'?'<strong class="delivered-confirmation">✓ Delivered to customer</strong>':'')+reviewSummary+'</footer></article>';
   }).join(''):'<div class="empty-card">No orders match this filter.</div>';
   window.dispatchEvent(new Event('leogo:seller-orders-rendered'));
+  rows.forEach(order=>{
+    const card=$('#sellerOrderList').querySelector('[data-seller-order-id="'+CSS.escape(order.seller_order_id)+'"]');
+    if(!card)return;
+    const disclosure=document.createElement('details');
+    const summary=document.createElement('summary');summary.textContent='Delivery pricing & dispatch';
+    const routeDetail=document.createElement('p');disclosure.append(summary,routeDetail);
+    card.querySelector('.seller-order-body')?.append(disclosure);
+    disclosure.addEventListener('toggle',()=>{
+      if(disclosure.open)void window.leogoRouteDelivery?.orderSummary(routeDetail,order.order_id,client);
+    });
+  });
   $$('[data-order-next]').forEach(button=>button.addEventListener('click',async()=>{
     const label=button.textContent;button.disabled=true;button.textContent='Updating…';
     const {error}=await client.rpc('seller_update_order_status',{p_seller_order_id:button.dataset.sellerOrderId,p_status:button.dataset.orderNext});
@@ -2040,6 +2051,9 @@ $('#sellerProductForm').addEventListener('submit',async e=>{
     if(submitButton){submitButton.disabled=true;submitButton.textContent='Checking Product…';}
     status($('#productFormStatus'),'Checking product and variants…');
 
+    // Validate before uploads; persist with the product in the same RPC transaction.
+    const deliveryPackage=window.leogoRouteDelivery?.sellerPayload();
+
     const selectedCategory=categories.find(x=>x.id===$('#productCategory').value);
     const selectedSubcategory=subcategories.find(x=>x.id===$('#productSubcategory').value);
 
@@ -2121,6 +2135,7 @@ $('#sellerProductForm').addEventListener('submit',async e=>{
     }
 
     const productPayload={
+      ...(deliveryPackage?{delivery_package:deliveryPackage}:{}),
       product_name:$('#productName').value.trim(),
       price_kes:$('#productPrice').value.trim()===''&&variants.length?Math.min(...variants.map(v=>v.price_kes)):Number($('#productPrice').value),
       availability_status:$('#productAvailability').value,

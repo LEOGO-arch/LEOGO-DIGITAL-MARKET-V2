@@ -1,0 +1,28 @@
+name: Verify delivery pricing
+on:
+  pull_request:
+    paths:
+      - 'js/**'
+      - 'partner/**'
+      - 'admin/**'
+      - 'sorting/**'
+      - 'staff/**'
+      - 'pickup/**'
+      - 'index.html'
+      - 'supabase/migrations/**'
+      - 'tests/route-delivery*'
+      - 'package*.json'
+      - '.github/workflows/delivery-pricing.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: npm ci --ignore-scripts
+      - run: npm run test:delivery
+      - run: npm run test:delivery:regression
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:delivery:browser
