@@ -10,7 +10,7 @@ assert.match(html,/id="staffCounty"[^>]*required/,'Create Staff must require Cou
 assert.match(html,/id="staffSubCounty"[^>]*required/,'Create Staff must require Sub-County');
 assert.match(html,/id="staffEditorCounty"[^>]*required/,'Staff editor must require County');
 assert.match(html,/id="staffEditorSubCounty"[^>]*required/,'Staff editor must require Sub-County');
-assert.match(html,/admin\.js\?v=staff-location-assignment-1/,'Admin cache key must be updated');
+assert.match(html,/admin\.js\?v=route-delivery-20261222/,'Admin cache key must be updated');
 
 assert.match(js,/kenya_counties/,'Staff Management must load canonical Kenya counties');
 assert.match(js,/kenya_subcounties/,'Staff Management must load canonical Kenya sub-counties');

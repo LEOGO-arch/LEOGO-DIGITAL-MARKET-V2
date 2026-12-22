@@ -24,7 +24,7 @@ assert.match(admin, /loadTransportNetwork\(\)/, 'Transport changes must refresh 
 assert.match(admin, /loadPickupStations\(\)/, 'Pickup changes must refresh Pickup Station data');
 assert.match(admin, /loadAccommodationSummary\(\)/, 'Accommodation changes must refresh Accommodation data');
 assert.match(admin, /30000/, 'Admin portal must keep a low-frequency fallback sync');
-assert.match(adminHtml, /admin\.js\?v=notification-realtime-1/, 'Admin cache key must be refreshed');
+assert.match(adminHtml, /admin\.js\?v=route-delivery-20261222/, 'Admin cache key must be refreshed');
 
 assert.match(partner, /table:'partner_notifications'/, 'Partner portal must subscribe to partner_notifications');
 assert.match(partner, /filter:'user_id=eq\.'\+currentUser\.id/, 'Partner Realtime subscription must be scoped to the signed-in user');
@@ -38,6 +38,6 @@ assert.match(partner, /resolved==='health_medicine'.*leogoRefreshHealthMedicineN
 assert.match(partner, /30000/, 'Partner portal must keep a low-frequency fallback sync');
 assert.match(cyber, /window\.leogoRefreshCyberNotifications/, 'Cyber module must expose its notification refresh');
 assert.match(health, /window\.leogoRefreshHealthMedicineNotifications/, 'Health module must expose its notification refresh');
-assert.match(partnerHtml, /partner\.js\?v=notification-realtime-1/, 'Partner cache key must be refreshed');
+assert.match(partnerHtml, /partner\.js\?v=delivery-readiness-1/, 'Partner cache key must be refreshed');
 
 console.log('Admin + Partner realtime notification refresh regression checks passed.');

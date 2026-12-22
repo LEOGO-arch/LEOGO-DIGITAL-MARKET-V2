@@ -16,7 +16,7 @@ function run(id,existing=null,dnt='0'){
   const window={doNotTrack:dnt,dataLayer:[]};
   const document={
     currentScript:{getAttribute:k=>k==='data-measurement-id'?id:null},
-    readyState:'complete',createElement:make,
+    readyState:'complete',createElement:make,querySelector:()=>null,
     head:{appendChild:x=>{if(x.src)requests.push(x.src);}},
     body:{appendChild:x=>nodes.push(x)}
   };

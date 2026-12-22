@@ -17,8 +17,8 @@ must(html.includes('class="assisted-shopping-feature-shortcut"'),'Customer-front
 must(html.includes('class="dashboard-assisted-shopping-shortcut" data-open-assisted-shopping data-close-customer-shell'),'Customer dashboard Assisted Shopping shortcut must close dashboard shell and open existing workflow.');
 must(js.includes("document.querySelectorAll('[data-open-assisted-shopping]')"),'Assisted Shopping must support multiple entry points.');
 must(js.includes('openButtons.forEach'),'All Assisted Shopping shortcuts must bind to the same existing modal.');
-must(html.includes('css/style.css?v=assisted-shopping-shortcuts-1'),'Assisted Shopping shortcut stylesheet cache version missing.');
-must(html.includes('js/assisted-shopping.js?v=assisted-shopping-shortcuts-1'),'Assisted Shopping shortcut script cache version missing.');
+must(html.includes('css/style.css?v=customer-message-receipts-20261122'),'Assisted Shopping shortcut stylesheet cache version missing.');
+must(html.includes('js/assisted-shopping.js?v=diagnosis-safety-1'),'Assisted Shopping shortcut script cache version missing.');
 must(css.includes('.assisted-shopping-feature-shortcut'),'Customer-front Assisted Shopping shortcut styles missing.');
 must(css.includes('.dashboard-assisted-shopping-shortcut'),'Dashboard Assisted Shopping shortcut styles missing.');
 

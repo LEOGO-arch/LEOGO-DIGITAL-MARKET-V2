@@ -13,17 +13,17 @@ new vm.Script(adminSource,{filename:'admin/health-specialist.js'});
 new vm.Script(sellerSource,{filename:'partner/shipping-moq.js'});
 
 const adminLoad=adminSource.slice(
-  adminSource.indexOf('  const load=async()=>{'),
-  adminSource.indexOf('  window.leogoLoadHealthSpecialistAdmin=load;')
+  adminSource.indexOf('  let pendingLoad=null;'),
+  adminSource.indexOf('  db.auth.onAuthStateChange(')
 );
 
 async function runAdmin(session,error=null){
   let protectedCalls=0;
   const context={
-    db:{auth:{getSession:async()=>({data:{session},error})}},
+    db:{auth:{getSession:async()=>({data:{session},error})},rpc:async(name)=>{protectedCalls++;return {data:name==='admin_list_health_specialist_operations'?{services:[],bookings:[]}: {},error:null};}},
     loadSettings:async()=>{protectedCalls++;},
     loadOperations:async()=>{protectedCalls++;},
-    console:{warn(){}},setStatus(){},$:()=>null,Promise
+    console:{warn(){}},setStatus(){},$:()=>null,Promise,esc:x=>x,settings:null,services:[],bookings:[],renderSettings(){},renderServices(){},renderBookings(){}
   };
   vm.runInNewContext(adminLoad+';this.run=load;',context);
   await context.run();
@@ -86,8 +86,8 @@ test('approved Seller loads protected product data once',async()=>{
 });
 
 test('runtime guard assets are cache-busted',()=>{
-  assert.ok(adminHtml.includes('health-specialist.js?v=runtime-auth-guard-1'));
-  assert.ok(partnerHtml.includes('shipping-moq.js?v=runtime-auth-guard-1'));
+  assert.ok(adminHtml.includes('health-specialist.js?v=health-runtime-guards-20261017'));
+  assert.ok(partnerHtml.includes('shipping-moq.js?v=seller-zone-minimum-1'));
 });
 
 console.log('Runtime authentication guard checks passed.');

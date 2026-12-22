@@ -55,12 +55,12 @@ assert.match(css,/\.leogo-partner-share-button/,'Share controls must have custom
 assert.match(css,/\.partner-share-filter-banner/,'Shared storefront filter must have visible context styling');
 
 for(const key of [
-  'css/style.css?v=partner-storefront-share-1',
-  'js/app.js?v=partner-storefront-share-1',
-  'js/accommodation.js?v=partner-storefront-share-1',
-  'js/cyber.js?v=partner-storefront-share-1',
-  'js/health.js?v=partner-storefront-share-1',
-  'js/health-specialist.js?v=partner-storefront-share-1'
+  'css/style.css?v=customer-message-receipts-20261122',
+  'js/app.js?v=delivery-readiness-1',
+  'js/accommodation.js?v=booking-history-runtime-20261019',
+  'js/cyber.js?v=account-instructions-20261030',
+  'js/health.js?v=health-stale-reload-20261019',
+  'js/health-specialist.js?v=health-loading-stability-20261017'
 ]){
   assert.ok(html.includes(key),'Missing customer cache key: '+key);
 }

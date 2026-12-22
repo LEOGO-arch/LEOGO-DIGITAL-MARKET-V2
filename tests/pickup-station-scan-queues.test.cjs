@@ -45,7 +45,7 @@ for (const operation of [
 }
 assert.ok(js.includes("module:'transport'") && js.includes("errorType:'js_error'"), 'scanner telemetry should use the existing runtime monitor contract');
 assert.ok(js.includes('elapsed>60000&&!scannerNoResultReported'), 'a scan without a decoded QR should report once after 60 seconds');
-assert.ok(html.includes('pickup.js?v=native-camera-resolution-1'), 'camera resolution script cache version should be refreshed');
+assert.ok(html.includes('pickup.js?v=route-delivery-20261222'), 'camera resolution script cache version should be refreshed');
 const scannerTelemetryCalls=[...js.matchAll(/reportScannerIssue\(([\s\S]*?)\);/g)].map((match)=>match[1]);
 assert.ok(scannerTelemetryCalls.length>=4, 'scanner startup, decode, no-result and lookup paths should report');
 for(const call of scannerTelemetryCalls) {

@@ -1875,6 +1875,22 @@
       renderCartRouteQuote(null,error?.message||'Delivery quote unavailable. Select a delivery location and retry before payment.');
       return null;
     }
+    // An unknown price is never a free/local charge. The server independently
+    // rejects order creation until LEOGO supplies a complete delivery quote.
+    if(data.checkout_ready===false||data.quotation_required||data.route_delivery?.quotation_required){
+      promotionQuoteKey='';promotionQuoteValue=null;
+      const message=data.route_delivery?.message||(data.route_delivery?.reason==='delivery_location_required'
+        ?'Select your delivery county before continuing to payment.'
+        :'Delivery quotation required. Contact LEOGO before payment.');
+      if(quoteStatus)quoteStatus.textContent=message;
+      if(checkoutDeliveryFeeValue)checkoutDeliveryFeeValue.textContent='Quotation required';
+      if(checkoutGrandTotalValue)checkoutGrandTotalValue.textContent='Pending delivery quotation';
+      if(checkoutShell)checkoutShell.dataset.checkoutGrandTotal='0';
+      promotionNode('checkoutRouteDeliverySummary')?.setAttribute('hidden','');
+      promotionNode('checkoutDeliveryEstimate')?.setAttribute('hidden','');
+      renderCartRouteQuote(null,message);
+      return null;
+    }
     promotionQuoteKey=key;promotionQuoteValue=data;promotionQuoteAt=Date.now();
     let routeSummary=promotionNode('checkoutRouteDeliverySummary');
     if(!routeSummary&&data.route_delivery?.applies){

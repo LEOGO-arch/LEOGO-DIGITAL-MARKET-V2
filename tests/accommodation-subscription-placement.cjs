@@ -24,8 +24,8 @@ if(count('data-partner-subscription-slot')!==1){
 if(!accommodation.includes('Loading Accommodation Provider subscription details')){
   throw new Error('Accommodation subscription loading card missing');
 }
-if(!html.includes('partner.css?v=accommodation-subscription-v1')||
-   !html.includes('partner.js?v=accommodation-subscription-v1')){
+if(!html.includes('partner.css?v=seller-navigation-20261221')||
+   !html.includes('partner.js?v=delivery-readiness-1')){
   throw new Error('Accommodation subscription cache version missing');
 }
 

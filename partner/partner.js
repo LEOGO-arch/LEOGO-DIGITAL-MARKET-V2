@@ -1323,8 +1323,15 @@ $('#sellerShopMapLink')?.addEventListener('change',(event)=>{
 
 $('#showSellerRegistration').addEventListener('click',()=>{sellerOnboarding.hidden=true;sellerReg.hidden=false;sellerReg.scrollIntoView({behavior:'smooth'});});
 
+function sellerRegistrationLocationIsValid(countyCode,subCountyCode){
+  return Boolean(countyCode&&subCountyCode&&kenyaCounties.some(c=>c.code===countyCode)
+    &&kenyaSubcounties.some(s=>s.code===subCountyCode&&s.county_code===countyCode));
+}
 sellerReg.addEventListener('submit',async e=>{
   e.preventDefault();const phone=normalisePhone($('#sellerPhone').value);
+  if(!sellerRegistrationLocationIsValid($('#sellerCounty').value,$('#sellerSubCounty').value)){
+    status($('#sellerRegistrationStatus'),'Select a county and one of its sub-counties before submitting.','error');return;
+  }
   if(!/^\+254[17]\d{8}$/.test(phone)){status($('#sellerRegistrationStatus'),'Enter a valid Kenyan phone number.','error');return;}
   const shopLatitude=Number($('#sellerShopLatitude').value);
   const shopLongitude=Number($('#sellerShopLongitude').value);

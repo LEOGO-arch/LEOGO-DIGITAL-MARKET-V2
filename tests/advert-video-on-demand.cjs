@@ -12,5 +12,5 @@ assert.match(app, /advertisementLightboxVideo\.play\(\)\.then/);
 assert.match(app, /Autoplay unavailable\. Tap Play to watch/);
 assert.match(app, /advertisementLightboxVideo\.addEventListener\('error'/);
 assert.match(css, /\.advertisement-video-play\{/);
-assert.match(html, /js\/app\.js\?v=advert-video-muted-autoplay-1/);
+assert.match(html, /js\/app\.js\?v=delivery-readiness-1/);
 console.log('Advertisement muted autoplay and fallback checks passed.');

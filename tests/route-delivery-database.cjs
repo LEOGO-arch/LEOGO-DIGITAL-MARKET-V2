@@ -216,4 +216,5 @@ async function main(){
 
  }finally{await db.close();}
 }
-main().catch(error=>{console.error(error);process.exitCode=1;});
+module.exports={fixture,extract,read,root};
+if(require.main===module)main().catch(error=>{console.error(error);process.exitCode=1;});

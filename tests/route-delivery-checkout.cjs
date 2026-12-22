@@ -43,6 +43,12 @@ const quote={items_subtotal_kes:600,service_fee_kes:30,pickup_fee_kes:0,delivery
  await context.refreshMarketplacePromotionQuote();
  resolve({data:quote});await old;
  assert.equal(context.checkoutDeliveryFeeValue.textContent,'KSh 900','Old location response cannot overwrite latest fee');
+ context.window.leogoAuth.client.rpc=async()=>({data:{checkout_ready:false,quotation_required:true,grand_total_kes:null,route_delivery:{quotation_required:true,message:'Contact LEOGO for a delivery quotation.'}}});
+ assert.equal(await context.refreshMarketplacePromotionQuote(),null,'Unpriced routes cannot advance to payment');
+ assert.equal(context.promotionQuoteValue,null);
+ assert.equal(context.checkoutShell.dataset.checkoutGrandTotal,'0');
+ assert.equal(context.checkoutGrandTotalValue.textContent,'Pending delivery quotation');
+ assert.match(ids.get('cartRouteDeliverySummary').textContent,/quotation/);
  context.testCart=[];await context.refreshMarketplacePromotionQuote();
  assert.equal(ids.get('checkoutRouteDeliverySummary').hidden,true);
  const snapshotContext={window:{document:{readyState:'loading',addEventListener(){},querySelector(){return null;}}},console,Date,Number,Map,WeakMap};

@@ -1,3 +1,4 @@
 node_modules/
 .artifacts/
 supabase/.temp/
+__pycache__/

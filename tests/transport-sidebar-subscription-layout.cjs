@@ -25,7 +25,7 @@ if (count(transportHtml, 'data-partner-subscription-slot') !== 1) {
 if (!transportHtml.includes('Loading Transport Provider subscription details')) {
   throw new Error('Transport subscription view loading card is missing');
 }
-if (!html.includes('partner.css?v=transport-layout-v2') || !html.includes('partner.js?v=transport-layout-v2')) {
+if (!html.includes('partner.css?v=seller-navigation-20261221') || !html.includes('partner.js?v=delivery-readiness-1')) {
   throw new Error('Transport layout cache version is missing');
 }
 

@@ -1,0 +1,14 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const path=require('node:path');
+const source=fs.readFileSync(path.join(__dirname,'../partner/partner.js'),'utf8');
+const start=source.indexOf('function sellerRegistrationLocationIsValid(');
+const end=source.indexOf("sellerReg.addEventListener('submit'",start);
+const context={kenyaCounties:[{code:'KE047'},{code:'KE041'}],kenyaSubcounties:[{code:'KE047274',county_code:'KE047'},{code:'KE041234',county_code:'KE041'}],Boolean};
+vm.createContext(context);vm.runInContext(source.slice(start,end),context);
+assert.equal(context.sellerRegistrationLocationIsValid('KE047','KE047274'),true);
+for(const [county,sub] of [['',''],['KE047',''],['','KE047274'],['Fake','Fake'],['KE047','KE041234']])assert.equal(context.sellerRegistrationLocationIsValid(county,sub),false);
+assert.ok(source.indexOf('if(!sellerRegistrationLocationIsValid',end)<source.indexOf("Uploading business documents",end),'Location is validated before uploading business documents');
+console.log('Seller registration: county/sub-county membership required before document upload.');

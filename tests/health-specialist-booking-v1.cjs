@@ -32,7 +32,7 @@ must(migration.includes('guard_health_specialist_product_listing'),'Specialist p
 must(index.includes('Health Specialist / Doctor'),'Customer Health filter is missing Health Specialist / Doctor.');
 must(index.includes('healthSpecialistServiceGrid'),'Customer specialist service grid missing.');
 must(index.includes('healthSpecialistBookingModal'),'Customer specialist booking modal missing.');
-must(index.includes('js/health-specialist.js?v=health-specialist-v1'),'Customer specialist script missing.');
+must(index.includes('js/health-specialist.js?v=health-loading-stability-20261017'),'Customer specialist script missing.');
 must(customer.includes('public_list_health_specialist_services'),'Customer public specialist service RPC missing.');
 must(customer.includes('customer_create_health_specialist_booking'),'Customer booking submission missing.');
 must(customer.includes('customer_list_health_specialist_bookings'),'Customer booking history missing.');
@@ -42,7 +42,7 @@ must(health.includes("health_specialist:'Health Specialist / Doctor'"),'Health d
 must(partnerIndex.includes('healthSpecialistServiceForm'),'Partner specialist service form missing.');
 must(partnerIndex.includes('healthSpecialistBookingList'),'Partner specialist booking list missing.');
 must(partnerIndex.includes('partner/health-specialist.js')===false,'Partner script should use local relative filename, not duplicated directory.');
-must(partnerIndex.includes('health-specialist.js?v=health-specialist-v1'),'Partner specialist script missing.');
+must(partnerIndex.includes('health-specialist.js?v=portal-session-guard-1'),'Partner specialist script missing.');
 must(partnerHealth.includes("'services','bookings'"),'Partner Health navigation does not allow specialist views.');
 must(partner.includes('health_specialist_save_service'),'Partner service-save RPC missing.');
 must(partner.includes('health_specialist_list_own_bookings'),'Partner booking RPC missing.');
@@ -50,7 +50,7 @@ must(partner.includes('health_specialist_update_booking_status'),'Partner bookin
 
 must(adminIndex.includes('adminHealthSpecialistFeeForm'),'Admin specialist fee control missing.');
 must(adminIndex.includes('adminHealthSpecialistBookingList'),'Admin specialist bookings UI missing.');
-must(adminIndex.includes('health-specialist.js?v=health-specialist-v1'),'Admin specialist script missing.');
+must(adminIndex.includes('health-specialist.js?v=health-runtime-guards-20261017'),'Admin specialist script missing.');
 must(admin.includes('admin_health_specialist_set_booking_fee'),'Admin fee-save RPC missing.');
 must(admin.includes('admin_review_health_specialist_booking_payment'),'Admin payment verification missing.');
 must(!admin.includes("$('[data-admin-view=\"health\"]').forEach"),'Admin Health navigation must not call forEach on querySelector.');

@@ -4,8 +4,51 @@
 const db=window.leogoAdminDb;if(!db)return;
 const $=s=>document.querySelector(s);
 let routes=[],counties=[];
+const readinessPageSize=50;
+let readinessOffset=0,readinessRequest=0,readinessSignedIn=false,readinessAuthRevision=0,routesRequest=0;
 const esc=v=>String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const status=text=>{const n=$('#routeDeliveryAdminStatus');if(n)n.textContent=text;};
+function clearReadiness(){
+ readinessRequest++;readinessOffset=0;
+ $('#routePackageReadinessList')?.replaceChildren();
+ if($('#routePackageReadinessCount'))$('#routePackageReadinessCount').textContent='';
+ if($('#routePackageReadinessStatus'))$('#routePackageReadinessStatus').textContent='Sign in with Admin delivery settings permission to view this report.';
+ for(const id of ['routePackageReadinessPrevious','routePackageReadinessNext'])if($('#'+id))$('#'+id).disabled=true;
+}
+async function loadReadiness(offset=readinessOffset){
+ if(!readinessSignedIn)return;
+ const request=++readinessRequest;
+ const reportStatus=$('#routePackageReadinessStatus'),list=$('#routePackageReadinessList');
+ if(!reportStatus||!list)return;
+ reportStatus.textContent='Checking existing product package details…';
+ $('#routePackageReadinessPrevious').disabled=true;$('#routePackageReadinessNext').disabled=true;
+ try{
+  const {data,error}=await db.rpc('admin_delivery_package_readiness',{p_limit:readinessPageSize,p_offset:offset});
+  if(request!==readinessRequest||!readinessSignedIn)return;
+  if(error)throw error;
+  if(!data||!Number.isSafeInteger(Number(data.total))||Number(data.total)<0||!Array.isArray(data.products))throw new Error('Invalid report response');
+  const total=Number(data.total);
+  if(total>0&&offset>=total)return loadReadiness(Math.floor((total-1)/readinessPageSize)*readinessPageSize);
+  readinessOffset=offset;list.replaceChildren();
+  for(const product of data.products){
+   const article=document.createElement('article');article.style.cssText='padding:12px;border:1px solid #dbe4ef;border-radius:9px;margin:8px 0;overflow-wrap:anywhere';
+   const title=document.createElement('strong');title.textContent=product.product_name||'Unnamed product';
+   const seller=document.createElement('p');seller.textContent='Seller: '+(product.seller_name||'Seller')+' · '+(product.listing_status||'Unknown status');
+   const missing=document.createElement('p');
+   const labels=[product.missing_weight===true?'weight range':null,product.missing_dimensions===true?'packaged dimensions':null,product.missing_location===true?'dispatch location':null].filter(Boolean);
+   missing.textContent='Needs: '+(labels.join(', ')||'package review');
+   article.append(title,seller,missing);list.append(article);
+  }
+  $('#routePackageReadinessCount').textContent=total?'Showing '+(offset+1)+'–'+(offset+data.products.length)+' of '+total+' products needing updates.':'No products are missing package weight or dimensions.';
+  reportStatus.textContent='Sellers must supply accurate measurements. This report does not change product records or activate shipping routes.';
+  $('#routePackageReadinessPrevious').disabled=offset===0;
+  $('#routePackageReadinessNext').disabled=offset+data.products.length>=total;
+ }catch(_error){
+  if(request!==readinessRequest||!readinessSignedIn)return;
+  list.replaceChildren();$('#routePackageReadinessCount').textContent='';
+  reportStatus.textContent='Package readiness report unavailable. Refresh or verify your Admin permissions.';
+ }
+}
 function countyOptions(){return '<option value="">Select county</option>'+counties.map(c=>'<option value="'+esc(c.code)+'">'+esc(c.name)+'</option>').join('');}
 function addBand(band={}){
  const row=document.createElement('div');row.className='route-delivery-band';
@@ -24,7 +67,9 @@ function editRoute(route={}){
  status('');
 }
 async function load(){
+ const request=++routesRequest;
  const [locationResult,result]=await Promise.all([db.from('kenya_counties').select('code,name').eq('is_active',true).order('name'),db.rpc('admin_list_delivery_routes')]);
+ if(request!==routesRequest||!readinessSignedIn)return;
  if(result.error||locationResult.error){status((result.error||locationResult.error).message);return;}
  counties=locationResult.data||[];routes=Array.isArray(result.data)?result.data:[];
  const f=$('#routeDeliveryForm');
@@ -50,11 +95,16 @@ async function save(event){
 function init(){
  const host=$('[data-settings-content="delivery"]')||$('[data-settings-content="fees"]');if(!host||$('#routeDeliveryForm'))return;
  const section=document.createElement('section');section.className='settings-form';section.style.marginTop='20px';
- section.innerHTML='<div class="form-section-head"><div><span>🚚</span><div><h3>Inter-County Route, Weight & Volume Pricing</h3><p>The higher applicable weight or volume charge applies. Local delivery fees and timelines remain unchanged.</p></div></div></div><form id="routeDeliveryForm"><input name="id" type="hidden"><div class="form-grid"><label>Dispatch county<select name="origin_county_code" required></select></label><label>Destination county<select name="destination_county_code" required></select></label><label>Minimum delivery minutes<input name="min_minutes" type="number" min="1" step="1" required></label><label>Maximum delivery minutes<input name="max_minutes" type="number" min="1" step="1" required></label><label><span>Route enabled</span><input name="is_active" type="checkbox"></label></div><div style="padding:0 20px"><p>Use consecutive bands without gaps or overlaps. A parcel above the configured bands requires LEOGO review. Activate routes only after sellers complete package profiles and required routes are configured. Once any route is active, inter-county checkout requires a matching active route and complete package details.</p><div id="routeDeliveryBands"></div><button id="routeDeliveryAddBand" type="button">+ Add band</button> <button type="submit">Save Route</button> <button id="routeDeliveryNew" type="button">New Route</button><p id="routeDeliveryAdminStatus" role="status"></p></div></form><div style="padding:20px"><button id="routeDeliveryRefresh" type="button">Refresh Routes</button><div id="routeDeliveryList"></div></div>';
+ section.innerHTML='<div class="form-section-head"><div><span>🚚</span><div><h3>Inter-County Route, Weight & Volume Pricing</h3><p>The higher applicable weight or volume charge applies. Local delivery fees and timelines remain unchanged.</p></div></div></div><form id="routeDeliveryForm"><input name="id" type="hidden"><div class="form-grid"><label>Dispatch county<select name="origin_county_code" required></select></label><label>Destination county<select name="destination_county_code" required></select></label><label>Minimum delivery minutes<input name="min_minutes" type="number" min="1" step="1" required></label><label>Maximum delivery minutes<input name="max_minutes" type="number" min="1" step="1" required></label><label><span>Route enabled</span><input name="is_active" type="checkbox"></label></div><div style="padding:0 20px"><p>Use consecutive bands without gaps or overlaps. A parcel above the configured bands requires LEOGO review. Routes remain inactive until Admin confirms readiness. Unconfigured routes or incomplete package details require a delivery quotation before payment; enabling one route does not enable others.</p><div id="routeDeliveryBands"></div><button id="routeDeliveryAddBand" type="button">+ Add band</button> <button type="submit">Save Route</button> <button id="routeDeliveryNew" type="button">New Route</button><p id="routeDeliveryAdminStatus" role="status"></p></div></form><div style="padding:20px"><button id="routeDeliveryRefresh" type="button">Refresh Routes</button><div id="routeDeliveryList"></div></div><section aria-label="Product package readiness report" style="padding:20px;border-top:1px solid #dbe4ef"><h3>Products needing weight or package details</h3><p>Existing products are listed for seller follow-up. Measurements are never guessed or filled automatically.</p><button type="button" id="routePackageReadinessRefresh">Refresh Package Report</button><p id="routePackageReadinessCount"></p><p id="routePackageReadinessStatus" role="status"></p><div id="routePackageReadinessList"></div><button type="button" id="routePackageReadinessPrevious" disabled>Previous 50</button> <button type="button" id="routePackageReadinessNext" disabled>Next 50</button></section>';
  host.append(section);$('#routeDeliveryForm').addEventListener('submit',save);$('#routeDeliveryAddBand').addEventListener('click',()=>addBand());$('#routeDeliveryNew').addEventListener('click',()=>editRoute());$('#routeDeliveryRefresh').addEventListener('click',()=>load().catch(e=>status(e.message)));
  editRoute();
- db.auth.getSession().then(({data})=>{if(data?.session)load().catch(e=>status(e.message));});
- db.auth.onAuthStateChange((event,session)=>{if(session&&event==='SIGNED_IN')setTimeout(()=>load().catch(e=>status(e.message)),0);if(event==='SIGNED_OUT'){$('#routeDeliveryList').replaceChildren();editRoute();}});
+ $('#routePackageReadinessRefresh').addEventListener('click',()=>loadReadiness(0));
+ $('#routePackageReadinessPrevious').addEventListener('click',()=>loadReadiness(Math.max(0,readinessOffset-readinessPageSize)));
+ $('#routePackageReadinessNext').addEventListener('click',()=>loadReadiness(readinessOffset+readinessPageSize));
+ clearReadiness();
+ const authRevision=readinessAuthRevision;
+ db.auth.getSession().then(({data})=>{if(authRevision===readinessAuthRevision&&data?.session){readinessSignedIn=true;load().catch(e=>status(e.message));void loadReadiness(0);}}).catch(()=>clearReadiness());
+ db.auth.onAuthStateChange((event,session)=>{if(session&&event==='SIGNED_IN'){readinessAuthRevision++;readinessSignedIn=true;setTimeout(()=>{if(readinessSignedIn){load().catch(e=>status(e.message));void loadReadiness(0);}},0);}if(event==='SIGNED_OUT'){readinessAuthRevision++;routesRequest++;readinessSignedIn=false;clearReadiness();$('#routeDeliveryList').replaceChildren();editRoute();}});
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();

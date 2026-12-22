@@ -11,5 +11,5 @@ assert.match(app,/shareProduct\(/);
 assert.match(app,/const openSharedProductIfReady=/);
 assert.match(app,/sessionStorage\.getItem\(barConsentKey\)!=='accepted'/);
 assert.match(app,/openSharedProductIfReady\(\)/);
-assert.match(html,/js\/app\.js\?v=product-share-1/);
+assert.match(html,/js\/app\.js\?v=delivery-readiness-1/);
 console.log('Product-specific share and adult-gated deep-link contracts passed.');

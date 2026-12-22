@@ -12,6 +12,6 @@ assert.match(pickup,/partner_type\|\|'\'\)==='pickup_station'/,'Pickup Station m
 assert.match(pickup,/queuePickupNotificationRefresh/,'Pickup Station notification refresh must be debounced');
 assert.match(pickup,/loadAll\(\)\.catch/,'Pickup Station notification must refresh existing portal loaders');
 assert.match(pickup,/30000/,'Existing 30-second fallback refresh must remain');
-assert.match(html,/pickup\.js\?v=notification-realtime-1/,'Pickup Station script cache key must be refreshed');
+assert.match(html,/pickup\.js\?v=route-delivery-20261222/,'Pickup Station script cache key must be refreshed');
 
 console.log('Pickup Station realtime notification refresh checks passed.');

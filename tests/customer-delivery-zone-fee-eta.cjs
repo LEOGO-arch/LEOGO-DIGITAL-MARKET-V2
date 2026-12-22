@@ -10,8 +10,8 @@ for(const zone of ['cbd','estate','outside']){
 }
 assert.match(shipping,/window\.leogoDeliveryEta\?\.zoneEstimate/);
 assert.match(shipping,/leogo:delivery-estimates-ready/);
-assert.match(eta,/Math\.max\(adminMinutes,sellerMinutes,handlingMinutes\)/);
-assert.match(eta,/zoneEstimate,showCheckout/);
-assert.match(html,/shipping-moq\.js\?v=zone-fee-eta-1/);
-assert.match(html,/delivery-eta\.js\?v=zone-fee-eta-1/);
+assert.match(eta,/Math\.max\(handling,travel,sellerZone\)/);
+assert.match(eta,/zoneEstimate,productEstimate,showCheckout/);
+assert.match(html,/shipping-moq\.js\?v=delivery-readiness-1/);
+assert.match(html,/delivery-eta\.js\?v=delivery-readiness-1/);
 console.log('Customer fee + admin zone ETA contracts passed.');

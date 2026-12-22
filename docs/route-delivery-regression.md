@@ -77,10 +77,14 @@ Latest result: **59 assertions passed** against the feature migration. Coverage 
 
 ## Staging verification
 
-Installed on staging `uxikemfrzqatsbqutida`; verified package table, RLS on all three new tables, pin-aware quote signature, mixed-local ETA safeguard and zero active routes. A staging-only helper alignment migration reflects the final local ETA change. Production was not changed.
+Installed on staging `uxikemfrzqatsbqutida`; verified package table, RLS on all three new tables, pin-aware quote signature, mixed-local ETA safeguard and zero active routes. A staging-only helper alignment migration reflects the final local ETA change. Production was subsequently migrated and deployed by explicit owner instruction: merge `0ad26ff85c20e74eedc15425cdbdf6c8335816c1`, Pages run `50977428908`. The readiness follow-up is not deployed.
 
 Staging initially had six approved active nonvariant products, but no eligible subscribed normal product, no active Rider and no active Pickup Partner fixture. Those gaps prevent claiming complete authenticated checkout/payment/custody regression based on existing fixtures.
 
 ## Release limits
 
 Authenticated browser journeys and production-like end-to-end seller → Admin → sorting → Rider → pickup, real payment verification, settlement and refund checks remain separate release gates. Static contract checks and isolated SQL tests alone do not satisfy them. No test in this document writes customer, wallet or payment data to production.
+
+## Readiness review follow-up
+
+All 42 baseline failures were investigated: 39 repaired in tests, 3 remain red, and the full baseline is 96/99 passing. See [the investigation](regression-418-investigation.md) and [the review report](delivery-418-review.md). Authenticated end-to-end tests were prepared but interrupted and are not passing evidence. The eight temporary staging identities are now banned and their sessions/operational access disabled; read-back verified zero fixture orders, settlements and active pricing routes. No further production changes were made.

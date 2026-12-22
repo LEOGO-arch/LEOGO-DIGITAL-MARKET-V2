@@ -35,6 +35,6 @@ for(const label of [
 must(admin.includes("db.rpc('admin_network_overview_extended')"),'Dashboard must request the additive network RPC.');
 must(admin.includes("data.network={...(data.network||{}),...extendedNetworkResult.data}"),'Extended network result must merge into the core dashboard safely.');
 must(admin.includes("if(button.dataset.openView==='cyber')"),'Cyber network card must open the existing Cyber module.');
-must(html.includes('admin.js?v=network-overview-v1'),'Admin network change must use a fresh Admin JS asset version.');
+must(html.includes('admin.js?v=route-delivery-20261222'),'Admin network change must use a fresh Admin JS asset version.');
 
 console.log('Admin extended network regression checks passed.');

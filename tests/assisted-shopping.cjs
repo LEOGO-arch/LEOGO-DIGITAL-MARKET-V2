@@ -24,20 +24,20 @@ const once=(source,needle,label)=>{
 once(customerHtml,'id="openAssistedShopping"','Customer Assisted Shopping card');
 once(customerHtml,'id="assistedShoppingModal"','Customer Assisted Shopping modal');
 once(customerHtml,'id="assistedShoppingForm"','Customer Shopping List form');
-once(customerHtml,'js/assisted-shopping.js?v=assisted-shopping-v1','Customer Assisted Shopping script');
+once(customerHtml,'js/assisted-shopping.js?v=diagnosis-safety-1','Customer Assisted Shopping script');
 
 once(adminHtml,'data-admin-panel="assisted"','Admin Assisted Shopping panel');
 once(adminHtml,'id="sidebarAssistedShoppingCount"','Admin Assisted Shopping badge');
 once(adminHtml,'id="assistedShoppingSettingsForm"','Admin Assisted Shopping settings');
 once(adminHtml,'id="assistedShoppingAdminModal"','Admin Assisted Shopping modal');
-once(adminHtml,'assisted-shopping.js?v=assisted-shopping-v1','Admin Assisted Shopping script');
+once(adminHtml,'assisted-shopping.js?v=diagnosis-safety-1','Admin Assisted Shopping script');
 once(adminHtml,'id="assistedAdminAssignedStaffSelect"','Admin assigned-staff selector');
 once(adminHtml,'id="downloadAssistedShoppingPdf"','Admin Shopping List PDF download');
-once(adminHtml,'../js/assisted-shopping-pdf.js?v=assisted-download-v1','Admin shared PDF helper');
+once(adminHtml,'../js/assisted-shopping-pdf.js?v=assisted-three-documents-20261016','Admin shared PDF helper');
 
 once(staffHtml,'id="assistedStaffApp"','Staff Assisted Shopping workspace');
 once(staffHtml,'id="assistedStaffList"','Staff assigned Shopping List area');
-once(staffHtml,'../js/assisted-shopping-pdf.js?v=assisted-download-v1','Staff shared PDF helper');
+once(staffHtml,'../js/assisted-shopping-pdf.js?v=assisted-three-documents-20261016','Staff shared PDF helper');
 
 const customerRpcMarkers=[
   'public_get_assisted_shopping_settings',

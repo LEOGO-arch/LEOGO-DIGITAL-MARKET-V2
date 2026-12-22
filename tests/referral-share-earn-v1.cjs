@@ -55,11 +55,11 @@ must(referrals.includes("https://wa.me/?text="),'WhatsApp referral sharing missi
 
 must(wallet.includes(".from('wallet_ledger_entries')"),'Wallet statement must continue reading ledger entries.');
 must(wallet.includes(".select('*')"),'Wallet statement must include reward ledger rows.');
-must(customerHtml.includes('referral vouchers, fees and running balance'),'Wallet Statement copy must mention referral vouchers.');
+must(customerHtml.includes('Shopping Vouchers, redemptions and restorations with two running balances') && customerHtml.includes('reward sources without mixing them into savings cash'),'Wallet Statement must explain voucher sources and separate cash/reward balances.');
 
 must(adminHtml.includes('id="referralRewardsSettingsForm"'),'Admin referral reward settings form missing.');
 must(adminHtml.includes('id="loyaltyRecentReferrals"'),'Admin referral activity list missing.');
-must(adminHtml.includes('loyalty-rewards.js?v=referral-share-earn-v1'),'Admin referral asset cache version missing.');
+must(adminHtml.includes('loyalty-rewards.js?v=global-refresh-20261022'),'Admin referral asset cache version missing.');
 must(admin.includes("admin_get_referral_rewards_dashboard"),'Admin referral dashboard RPC missing.');
 must(admin.includes("admin_update_referral_reward_settings"),'Admin referral settings save RPC missing.');
 must(admin.includes("REFERRAL VOUCHER"),'Admin reward source label missing.');

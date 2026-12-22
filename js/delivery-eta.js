@@ -5,9 +5,10 @@
  if(!db)return;
  const $=s=>document.querySelector(s);
  const norm=v=>String(v||'').trim().toLowerCase();
+ const location=v=>{const value=norm(v);return !value||/^(?:select|choose)\b/.test(value)||['unknown','not set','not provided','unspecified','n/a','none','null','undefined','—','--'].includes(value)?'':value;};
  const minutesByZone={cbd:120,estate:240,outside:1440,inter_county:2880,pickup:1440};
  const itemById=new Map();
- let loaded=false;
+ let loaded=false,loadRequest=0;
  let shippingDefaults=null;
  const kenyaDate=(base,minutes)=>new Date(new Date(base).getTime()+minutes*60000).toLocaleString('en-KE',{
   timeZone:'Africa/Nairobi',day:'numeric',month:'long',year:'numeric',
@@ -15,8 +16,8 @@
  });
  function estimate(productId,county,zone,base=new Date(),mode='local'){
   const item=itemById.get(String(productId));
-  if(!item||!norm(county)||!norm(item.seller_county)||!zone)return null;
-  const crossCounty=norm(county)!==norm(item.seller_county);
+  if(!item||!location(county)||!location(item.seller_county)||!zone)return null;
+  const crossCounty=location(county)!==location(item.seller_county);
   const route=crossCounty?'inter_county':zone;
   const travel=minutesByZone[route];
   if(!Number.isInteger(travel))return null;
@@ -51,8 +52,8 @@
  }
  function productEstimate(productId,county,zone,base=new Date()){
   const item=itemById.get(String(productId));
-  if(!item||!norm(county)||!norm(item.seller_county)||!zone)return null;
-  const crossCounty=norm(county)!==norm(item.seller_county);
+  if(!item||!location(county)||!location(item.seller_county)||!zone)return null;
+  const crossCounty=location(county)!==location(item.seller_county);
   const route=crossCounty?'inter_county':norm(zone);
   const range=adminRange(route);
   if(!range)return null;
@@ -68,7 +69,7 @@
   const sellers=(cart||[]).filter(i=>!i.source||i.source==='seller'||i.productId);
   if(!sellers.length){node.hidden=true;return;}
   node.hidden=false;
-  if(!county||!zone){node.textContent='Choose your delivery county and zone to see an approximate delivery date.';return;}
+  if(!location(county)||!zone){node.textContent='Choose your delivery county and zone to see an approximate delivery date.';return;}
   if(!loaded){node.textContent='Calculating delivery date…';return;}
   const estimates=sellers.map(i=>estimate(i.productId||i.product_id,county,zone,new Date()));
   if(estimates.some(e=>!e)){node.textContent='Delivery estimate unavailable for one or more sellers. LEOGO will confirm the date after order review.';return;}
@@ -76,7 +77,11 @@
   node.textContent=latest.label+' (longer of item estimate and '+(latest.crossCounty?'inter-county':'selected zone')+' timeframe; subject to confirmation).';
  }
  async function load(){
-  const [durations,zones,defaults]=await Promise.all([db.rpc('public_product_delivery_durations'),db.rpc('public_delivery_eta_settings'),db.rpc('customer_shipping_defaults')]);
+  const request=++loadRequest;loaded=false;itemById.clear();shippingDefaults=null;
+  let durations,zones,defaults;
+  try{[durations,zones,defaults]=await Promise.all([db.rpc('public_product_delivery_durations'),db.rpc('public_delivery_eta_settings'),db.rpc('customer_shipping_defaults')]);}
+  catch(_error){if(request===loadRequest){loaded=true;document.dispatchEvent(new Event('leogo:delivery-estimates-ready'));}return;}
+  if(request!==loadRequest)return;
   if(durations.error||zones.error||defaults.error){loaded=true;document.dispatchEvent(new Event('leogo:delivery-estimates-ready'));return;}
   shippingDefaults=defaults.data||null;
   (durations.data||[]).forEach(row=>itemById.set(String(row.product_id),row));

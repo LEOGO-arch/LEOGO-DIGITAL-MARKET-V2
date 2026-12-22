@@ -61,7 +61,7 @@ for(const marker of [
   "order_mode in ('cart','enquiry_only')",
   'create table if not exists public.health_medicine_orders',
   'create table if not exists public.health_medicine_order_items',
-  "p.medicine_classification<>'otc'",
+  "v_product.product_kind='pharmaceutical' and v_product.medicine_classification<>'otc'",
   "p.requires_prescription=false",
   "raise exception '% is not an OTC medicine and cannot use normal cart checkout'",
   'create or replace function public.customer_create_health_medicine_order',

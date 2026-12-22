@@ -14,7 +14,7 @@ for(const marker of [
   'id="orderSummaryPaperSize"',
   '80 mm Thermal — Auto Length',
   '<option value="a6">A6</option>',
-  'admin.js?v=order-address-summary-v1'
+  'admin.js?v=route-delivery-20261222'
 ]){
   if(!html.includes(marker))throw new Error('Order summary selector missing: '+marker);
 }

@@ -51,7 +51,7 @@ requireMarker(customerHtml,'data-system-category="health-medicine"','Health & Me
 requireMarker(customerHtml,'id="health-medicine"','Health customer marketplace missing');
 requireMarker(healthCustomerJs,"client.rpc('public_list_health_medicine')",'Health customer marketplace RPC missing');
 requireMarker(healthCustomerJs,'data-health-product-id','Health product search target missing');
-requireMarker(customerJs,"client.rpc('public_search_health_medicine'","Global customer search does not include Health');
+requireMarker(customerJs,"client.rpc('public_search_health_medicine'",'Global customer search does not include Health');
 requireMarker(customerJs,"health_product:{label:'Health Product'","Global search Health result type missing");
 
 // Admin separation

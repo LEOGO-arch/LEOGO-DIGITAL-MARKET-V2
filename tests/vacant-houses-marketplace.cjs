@@ -53,19 +53,19 @@ must(migration.includes("case when r.payment_status in ('verified','waived') the
 must(migration.includes("case when r.payment_status in ('verified','waived') then d.contact_phone else null end"),'Contact phone must remain gated by verified viewing access.');
 
 must(customerHtml.includes('href="#vacant-houses"'),'Vacant Houses customer category/navigation missing.');
-must(customerHtml.includes('js/vacant-houses.js?v=vacant-houses-v1'),'Vacant Houses customer script missing.');
-must(customerHtml.includes('css/vacant-houses.css?v=vacant-houses-v1'),'Vacant Houses customer CSS missing.');
-must(customer.includes("public_list_vacant_houses"),'Customer public house feed RPC missing.');
+must(customerHtml.includes('js/vacant-houses.js?v=property-card-fix-20261125'),'Vacant Houses customer script missing.');
+must(customerHtml.includes('css/vacant-houses.css?v=property-card-fix-20261125'),'Vacant Houses customer CSS missing.');
+must(customer.includes("public_list_property_marketplace"),'Customer public house feed RPC missing.');
 must(customer.includes("customer_submit_vacant_house"),'Customer house submission RPC missing.');
 must(customer.includes("customer_submit_vacant_house_viewing_request"),'Customer viewing request/payment flow missing.');
 must(customer.includes("contact_reveal_consent"),'Submitter consent gate missing.');
-must(customer.includes("It is not rent, booking deposit or tenancy deposit."),'Viewing fee must be distinguished from rent/deposit.');
+must(customer.includes("It is not rent, a tenancy deposit, or a property purchase payment."),'Viewing fee must be distinguished from rent/deposit.');
 must(customer.includes("customer_set_my_vacant_house_status"),'Customer owner must be able to mark a house occupied/archive it.');
 must(customer.includes("voucher_enabled:false, submission_voucher_kes:0"),'Customer fallback must not invent a Shopping Voucher value.');
 
 must(adminHtml.includes('data-admin-view="vacant_houses"'),'Vacant Houses Admin navigation missing.');
-must(adminHtml.includes('vacant-houses.js?v=vacant-houses-v1'),'Vacant Houses Admin script missing.');
-must(adminHtml.includes('vacant-houses.css?v=vacant-houses-v1'),'Vacant Houses Admin CSS missing.');
+must(adminHtml.includes('vacant-houses.js?v=property-video-20261117'),'Vacant Houses Admin script missing.');
+must(adminHtml.includes('vacant-houses.css?v=property-video-20261117'),'Vacant Houses Admin CSS missing.');
 must(adminCore.includes("vacant_houses: () =>"),'Vacant Houses Admin permission gate missing.');
 must(admin.includes("admin_get_vacant_house_dashboard"),'Vacant Houses Admin dashboard load missing.');
 must(admin.includes("admin_review_vacant_house_listing"),'Vacant Houses Admin approval action missing.');

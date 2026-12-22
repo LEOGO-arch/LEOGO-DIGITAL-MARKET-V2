@@ -44,7 +44,7 @@ has(messaging,'selected.size>=100','Client maximum recipient limit missing');
 has(messaging,"rpc('admin_customer_message_history'",'Delivery history missing');
 has(adminHtml,'data-admin-panel="customer_messages"','Admin messaging panel missing');
 has(adminHtml,'id="messageCustomerList"','Selectable customer list missing');
-has(adminHtml,'customer-messaging.js?v=messaging-v1','Versioned new Admin script missing');
+has(adminHtml,'customer-messaging.js?v=messaging-safety-20261017','Versioned new Admin script missing');
 has(admin,"customer_messages: () => adminHas('customers.read') && adminHas('settings.manage')",'Admin view access gate missing');
 has(customerHtml,'id="customerMessagePreferencesForm"','Customer preference form missing');
 has(customerHtml,'customer-message-preferences.js?v=customer-messaging-v1','Customer preference script missing');

@@ -43,7 +43,7 @@ must(customer.includes('name="property_size_text"'),'Property size field missing
 must(customer.includes('name="ownership_note"'),'Ownership/title information field missing.');
 must(customer.includes("public_list_property_marketplace"),'Customer property feed RPC missing.');
 must(customer.includes("forSale?'FOR SALE':'FOR RENT'"),'Property cards must show For Sale/For Rent.');
-must(customer.includes("data-status=\"sold\""),'Sale owner status must support Sold.');
+must(customer.includes('<option value="sold" ') && customer.includes("l.availability_status==='sold'"),'Sale owner selector must support and restore Sold.');
 must(admin.includes("forSale?'Sale Price':'Monthly Rent'"),'Admin must distinguish sale price from rent.');
 must(admin.includes('data-status="sold"'),'Admin must be able to mark sale property Sold.');
 must(customerCss.includes('grid-template-columns:1fr 2fr 1fr 1fr 1fr 1fr auto'),'Property filter layout must fit rent/sale controls.');

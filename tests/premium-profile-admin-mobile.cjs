@@ -15,8 +15,8 @@ must(css.includes('.premium-profile-avatar'),'Premium profile avatar styles miss
 must(css.includes('.premium-profile-name strong'),'Premium profile readable-name styles missing.');
 must(css.includes('overflow-wrap:normal'),'Premium profile name must not break letter-by-letter on mobile.');
 must(css.includes('.premium-profile-row .premium-profile-cell{grid-column:1/-1;grid-template-columns:1fr!important'),'Premium profile mobile first row must have full-width identity layout.');
-must(html.includes('admin.css?v=premium-profile-card-compact-2'),'Admin Premium CSS cache version missing.');
-must(html.includes('admin.js?v=premium-profile-details-1'),'Admin Premium JS cache version missing.');
+must(html.includes('admin.css?v=staff-initial-password-20261122'),'Admin Premium CSS cache version missing.');
+must(html.includes('admin.js?v=route-delivery-20261222'),'Admin Premium JS cache version missing.');
 
 
 must(html.includes('<th>Approved</th><th>Action</th>'),'Premium Profiles table must expose an Admin action after approval.');

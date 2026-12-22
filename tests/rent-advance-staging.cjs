@@ -29,7 +29,7 @@ assert.match(eligibility,/s\.due_on<current_date/);
 assert.match(eligibility,/coalesce\(sum\(c\.amount\),0\)<s\.amount/);
 assert.match(eligibility,/private\.is_leogo_admin\('approvals\.manage'\)/);
 assert.match(admin,/at least 1 year/);
-assert.match(customer,/membership for at least 1 year/);
+assert.match(customer,/at least 12 months membership/);
 assert.match(admin,/advanceStagingOnly\?db\.from\('rent_advance_simulations'\)/);
 assert.match(customer,/advanceStagingOnly\?db\.from\('rent_advance_simulations'\)/);
 console.log('Staging Rent Advance guard checks passed.');

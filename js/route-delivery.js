@@ -16,14 +16,17 @@ function durationText(min,max){
 }
 function quoteText(q){
  if(!q)return '';
+ if(q.quotation_required||q.reason==='quotation_required')return q.message||'Delivery quotation required. LEOGO must confirm the delivery charge and timeline before payment.';
+ if(['destination_required','destination_unknown','location_unknown','delivery_location_required'].includes(q.reason))return 'Select your delivery county to see route pricing and expected arrival.';
  if(q.applies===false||q.applied===false)return ['same_county','local_delivery'].includes(q.reason)?'Existing local delivery pricing and timelines apply.':q.message||'Delivery will be confirmed by LEOGO.';
  const origin=(q.dispatch_counties||[]).join(', ')||q.dispatch_county||q.origin_county||'';
- const fee=Number(q.delivery_fee_kes);
- const duration=q.min_minutes!=null?durationText(q.min_minutes,q.max_minutes):q.duration_label||'';
- const arrival=q.expected_arrival_from||q.arrival_from||(Number.isFinite(Number(q.min_minutes))?new Date(Date.now()+Number(q.min_minutes)*60000):null);
- const arrivalTo=q.expected_arrival_to||q.arrival_to||(Number.isFinite(Number(q.max_minutes))?new Date(Date.now()+Number(q.max_minutes)*60000):null);
+ const fee=q.delivery_fee_kes==null||String(q.delivery_fee_kes).trim()===''?NaN:Number(q.delivery_fee_kes);
+ const validRange=q.min_minutes!=null&&q.max_minutes!=null&&Number.isFinite(Number(q.min_minutes))&&Number.isFinite(Number(q.max_minutes))&&Number(q.min_minutes)>0&&Number(q.max_minutes)>=Number(q.min_minutes);
+ const duration=validRange?durationText(q.min_minutes,q.max_minutes):q.duration_label||'';
+ const arrival=q.expected_arrival_from||q.arrival_from||(validRange?new Date(Date.now()+Number(q.min_minutes)*60000):null);
+ const arrivalTo=q.expected_arrival_to||q.arrival_to||(validRange?new Date(Date.now()+Number(q.max_minutes)*60000):null);
  const date=v=>new Date(v).toLocaleString('en-KE',{timeZone:'Africa/Nairobi',dateStyle:'medium',timeStyle:'short'});
- return [origin?'Dispatch: '+origin:'',Number.isFinite(fee)?'Delivery before offers: KSh '+fee.toLocaleString('en-KE',{maximumFractionDigits:2}):'',duration,arrival?'Expected arrival: '+date(arrival)+(arrivalTo?' – '+date(arrivalTo):''):''].filter(Boolean).join(' · ');
+ return [origin?'Dispatch: '+origin:'',Number.isFinite(fee)&&fee>=0?'Delivery before offers: KSh '+fee.toLocaleString('en-KE',{maximumFractionDigits:2}):'',duration,arrival?'Expected arrival: '+date(arrival)+(arrivalTo?' – '+date(arrivalTo):''):''].filter(Boolean).join(' · ');
 }
 const api={packageVolume,validatePackage,quoteText,durationText};
 if(typeof module==='object'&&module.exports)module.exports=api;
@@ -119,8 +122,8 @@ async function productQuote(card){
  let node=details.querySelector('[data-route-delivery-quote]');
  if(!node){node=doc.createElement('p');node.dataset.routeDeliveryQuote='';node.setAttribute('role','status');details.append(node);}
  const request={};productRequests.set(card,request);
- const county=$('#checkoutCounty')?.value||$('#profileCounty')?.value;
- if(!county){node.textContent='Select your delivery county to see route pricing and expected arrival.';return;}
+ const county=String($('#checkoutCounty')?.value||$('#profileCounty')?.value||'').trim();
+ if(!county||/^(?:select|choose)\b/i.test(county)||['unknown','not set','not provided','unspecified','n/a','none','null','undefined','—','--'].includes(county.toLowerCase())){node.textContent='Select your delivery county to see route pricing and expected arrival.';return;}
  const productId=card.dataset.liveProductCard;if(!productId||productId.includes(':'))return;
  node.textContent='Calculating route delivery…';
  try{

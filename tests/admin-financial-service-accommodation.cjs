@@ -19,7 +19,7 @@ must(admin.includes("request_fees_kes"),'Service request-fee breakdown must be r
 must(admin.includes("referral_commission_kes"),'Service referral commission breakdown must be retained.');
 must(admin.includes("hotel_commission_kes"),'Accommodation hotel commission breakdown must be retained.');
 must(admin.includes("customer_service_fee_kes"),'Accommodation customer service-fee breakdown must be retained.');
-must(html.includes('admin.js?v=financial-service-accommodation-1'),'Admin dashboard cache version missing.');
+must(html.includes('admin.js?v=route-delivery-20261222'),'Admin dashboard cache version missing.');
 
 must(migration.includes("private.is_leogo_admin('dashboard.read')"),'Connected revenue RPC must keep Admin dashboard authorization.');
 must(migration.includes("payment_status='verified'"),'Service request fees must require verified payment.');

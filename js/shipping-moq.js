@@ -28,8 +28,10 @@ function loadStyle(){
 function locationValue(ids){
   for(const id of ids){
     const element=$(id);
-    const value=element?.value||element?.textContent;
-    if(String(value||'').trim())return String(value).trim();
+    // An unselected select contains every option in textContent; it is not a destination.
+    const value=element&&('value' in element)?element.value:element?.textContent;
+    const location=String(value||'').trim();
+    if(location&&!/^(?:select|choose)\b/i.test(location)&&!['unknown','not set','not provided','unspecified','n/a','none','null','undefined','—','--'].includes(location.toLowerCase()))return location;
   }
   return '';
 }
@@ -52,7 +54,7 @@ function classify(product){
   const county=shipping.origin_county_region||'';
   const town=shipping.origin_town_city||'';
 
-  let key='default',label='Shipping estimate',icon='📦',min,max,unit,route=town||county||country;
+  let key='default',label='General shipping estimate',icon='📦',min,max,unit,route=town||county||country;
   if(shipping.origin_type==='international'||norm(country)!=='kenya'){
     key='international';label='International / Overseas';icon='🌍';
     min=shipping.international_min??defaults.international_min;

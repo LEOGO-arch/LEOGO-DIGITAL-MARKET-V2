@@ -25,6 +25,7 @@ function moduleScope(file,names,nodes={},collections={}){
       scrollTo:()=>{}
     },
     document:{
+      addEventListener(){},
       querySelector:s=>nodes[s]||null,
       querySelectorAll:s=>collections[s]||[],
       createElement:()=>element()
@@ -218,8 +219,8 @@ test('Local + Group product exposes both normal cart and Group Order actions',()
   const start=app.indexOf('  const renderSellerProductCard =');
   const end=app.indexOf('  const renderPersonalSaleCard',start);
   const context={
-    window,
-    sellerProductMediaUrl:()=>'',categoryIcon:()=>'',receiptEscape:x=>String(x||''),
+    window,publicProductImageDerivatives:new Map(),
+    sellerPublicImagePath:x=>x,sellerProductMediaUrl:()=>'',categoryIcon:()=>'',receiptEscape:x=>String(x||''),
     categoryDisplayName:x=>x,money:x=>'KSh '+x,productRatingStars:()=>'',publicProductReviewsHtml:()=>'',customerOrderFormatDate:()=>'', 
     sellerFlashActive:()=>false,sellerEffectivePrice:(_p,v)=>Number(v||0),sellerEffectiveStock:(_p,v)=>Number(v||0)
   };
@@ -233,6 +234,7 @@ test('Local + Group product exposes both normal cart and Group Order actions',()
 
   const groupOnly=product();
   groupOnly.shipping_profile.local_available=false;
+  groupOnly.shipping_profile.international_order_enabled=false;
   const groupOnlyHtml=context.render(groupOnly);
   assert.doesNotMatch(groupOnlyHtml,/data-live-cart-start/);
   assert.match(groupOnlyHtml,/data-join-group/);

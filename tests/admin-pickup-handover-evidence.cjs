@@ -10,7 +10,7 @@ const must=(ok,msg)=>{if(!ok)throw new Error(msg);};
 
 must(html.includes('id="adminOrderPickupHandoverEvidenceCard"'),'Admin order handover evidence card missing.');
 must(html.includes('id="adminOrderPickupHandoverEvidence"'),'Admin order handover evidence host missing.');
-must(html.includes('admin.js?v=pickup-handover-evidence-1'),'Admin JS cache marker missing.');
+must(html.includes('admin.js?v=route-delivery-20261222'),'Admin JS cache marker missing.');
 
 must(admin.includes("db.rpc('admin_get_pickup_handover_evidence'"),'Admin order detail must load Pickup Station handover evidence.');
 must(admin.includes("db.storage.from('pickup-station-proof').createSignedUrl"),'Admin must use a secure signed URL for Pickup Station evidence.');

@@ -41,11 +41,11 @@ assert.match(premium,/shareButton\.dataset\.partnerType='premium_profile'/,'Veri
 assert.match(premium,/getTarget\?\.\('premium_profile'\)/,'Premium shared links must resolve the selected approved profile');
 assert.match(premium,/Shared LEOGO Verified Premium Profile/,'Premium shared links must show a focused shared-profile view');
 
-assert.match(html,/js\/app\.js\?v=all-partner-storefront-share-2/,'Customer app cache key must refresh');
-assert.match(html,/js\/accommodation\.js\?v=all-partner-storefront-share-2/,'Accommodation cache key must refresh');
-assert.match(html,/js\/premium\.js\?v=all-partner-storefront-share-2/,'Premium cache key must refresh');
-assert.match(html,/js\/cyber\.js\?v=all-partner-storefront-share-2/,'Cyber cache key must refresh');
-assert.match(html,/js\/health\.js\?v=all-partner-storefront-share-2/,'Health cache key must refresh');
-assert.match(html,/js\/health-specialist\.js\?v=all-partner-storefront-share-2/,'Health Specialist cache key must refresh');
+assert.match(html,/js\/app\.js\?v=delivery-readiness-1/,'Customer app cache key must refresh');
+assert.match(html,/js\/accommodation\.js\?v=booking-history-runtime-20261019/,'Accommodation cache key must refresh');
+assert.match(html,/js\/premium\.js\?v=account-instructions-20261030/,'Premium cache key must refresh');
+assert.match(html,/js\/cyber\.js\?v=account-instructions-20261030/,'Cyber cache key must refresh');
+assert.match(html,/js\/health\.js\?v=health-stale-reload-20261019/,'Health cache key must refresh');
+assert.match(html,/js\/health-specialist\.js\?v=health-loading-stability-20261017/,'Health Specialist cache key must refresh');
 
 console.log('All partner storefront share regression checks passed.');

@@ -25,6 +25,6 @@ assert.match(migration,/revoke all on function private\.enqueue_marketplace_orde
 
 assert.match(admin,/Order-created, shipped, delivered/i,'Admin settings status must describe the three lifecycle emails');
 assert.match(html,/Order created[\s\S]*Order shipped[\s\S]*Order delivered/i,'Admin settings must show the three lifecycle stages');
-assert.match(html,/email-notifications\.js\?v=order-lifecycle-emails-1/,'Admin email script cache key must be refreshed');
+assert.match(html,/email-notifications\.js\?v=official-routing-20261221/,'Admin email script cache key must be refreshed');
 
 console.log('Marketplace order lifecycle email regression checks passed.');

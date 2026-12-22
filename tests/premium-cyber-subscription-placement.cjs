@@ -35,9 +35,9 @@ if(count(cyberHtml,'data-cyber-content="subscription"')!==1)throw new Error('Cyb
 if(count(cyberHtml,'data-partner-subscription-slot')!==1)throw new Error('Cyber billing panel must mount into dedicated subscription view');
 if(!cyber.includes("if(view==='subscription')window.leogoMountPartnerSubscription?.('cyber',shell)"))throw new Error('Cyber subscription view does not refresh billing');
 
-if(!html.includes('partner.css?v=premium-cyber-subscription-v1')||
-   !html.includes('partner.js?v=premium-cyber-subscription-v1')||
-   !html.includes('cyber.js?v=premium-cyber-subscription-v1')){
+if(!html.includes('partner.css?v=seller-navigation-20261221')||
+   !html.includes('partner.js?v=delivery-readiness-1')||
+   !html.includes('cyber.js?v=public-image-optimization-20261116')){
   throw new Error('Premium/Cyber subscription cache versions missing');
 }
 if(!html.includes('.partner-subscription-grid{display:grid;grid-template-columns:1fr;')){

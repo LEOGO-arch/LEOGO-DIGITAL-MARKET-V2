@@ -106,7 +106,7 @@ for(const forbidden of [
 }
 
 if(!/system-diagnostics\.js\?v=[^"\s]+/.test(html)||
-   !html.includes('system-diagnostics.css?v=diagnostics-trend-collapse-1')||
+   !html.includes('system-diagnostics.css?v=diagnostics-bulk-safe-repair-20261105')||
    !html.includes('admin.js?v=')){
   throw new Error('Phase 4 / trend-collapse cache versions missing');
 }

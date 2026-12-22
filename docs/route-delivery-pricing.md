@@ -15,9 +15,9 @@ This extends the existing marketplace transaction. It does not replace payment v
 
 ## Safe rollout
 
-The feature branch is `feature/route-weight-volume-delivery`. Production release requires the authenticated regression gates in [route-delivery-regression.md](route-delivery-regression.md).
+PR #418 is merged and deployed. The review follow-up is on `fix/delivery-418-readiness` and is not deployed. Its release still requires the authenticated regression gates in [route-delivery-regression.md](route-delivery-regression.md).
 
-No active routes means existing delivery pricing stays in use. Admin saves a new route inactive by default. **Once any route is active, all inter-county checkout requires complete package profiles and matching active route coverage.** Collect seller measurements and configure the required routes before activation. No tariffs or delivery promises are invented by this migration.
+The deployed PR #418 has a global activation dependency; the follow-up removes it. Each directional route is evaluated independently. Missing/inactive routes, missing remote packages and band overflow return **quotation required**, with no price, payable total or arrival promise. Direct order creation blocks that state independently of the frontend. Customers contact LEOGO for a quotation; no unpriced order or duplicate payment system is created. Local-only pricing is preserved. Admin must confirm readiness before activating routes; measurements and tariffs are never guessed.
 
 The database migration is additive and refuses to patch checkout if the expected integration anchors have changed. New route/band tables have RLS and no direct client grants; authorized Admin RPCs audit changes. Sellers can read only their package profiles and save through validated operations. Historical orders retain immutable pricing/package snapshots, including charges before a delivery subsidy. Sorting parcels capture declared package weight and volume separately from measured weight.
 
@@ -43,4 +43,4 @@ For a pricing incident, deactivate routes through the audited editor; newly crea
 
 ## Current environment evidence
 
-Staging project `uxikemfrzqatsbqutida` has the migration installed with zero active routes. A second staging-only migration aligned the mixed-cart local ETA helper with the final feature SQL after the initial staging application. Production `dzdciuqkqixwutvtfotj` remains unchanged. The three existing seller/checkout/quote definitions matched between staging and production before this work.
+PR #418 was merged as `0ad26ff85c20e74eedc15425cdbdf6c8335816c1`. Its production migration succeeded and [Pages deployment 50977428908](https://github.com/LEOGO-arch/LEOGO-DIGITAL-MARKET-V2/actions/runs/50977428908) completed successfully; fourteen deployed HTML/JavaScript endpoints were verified. Staging `uxikemfrzqatsbqutida` and production `dzdciuqkqixwutvtfotj` contain the original feature and have zero active pricing routes. The readiness follow-up migration/report/UI are not deployed to either environment. See [the review report](delivery-418-review.md) for current verification limits.

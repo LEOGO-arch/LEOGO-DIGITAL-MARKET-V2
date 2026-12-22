@@ -28,7 +28,7 @@ assert.ok(js.includes('rows.map(row=>columns.map(([key])=>csvCell'),'export shou
 assert.ok(js.includes("row.handover_photo_captured?'captured':'missing'"),'parcel register should show handover evidence availability');
 assert.ok(js.includes('days_waiting_to_receive')&&js.includes('days_to_handover'),'report should expose aging for receive and handover steps');
 assert.ok(js.includes('state.pickupStationParcelPage'),'report should paginate large result sets in the UI');
-assert.ok(html.includes('admin.js?v=pickup-parcel-report-1'),'Admin script cache should refresh');
+assert.ok(html.includes('admin.js?v=route-delivery-20261222'),'Admin script cache should refresh');
 
 for(const required of [
   "private.is_leogo_admin('delivery.manage')",

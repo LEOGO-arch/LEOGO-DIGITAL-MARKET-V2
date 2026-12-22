@@ -72,7 +72,7 @@ if(!precisionMigration.includes('v_location_only boolean')||
   throw new Error('Official county/sub-county searches must be constrained to listing locations');
 }
 
-if(!html.includes('css/style.css?v=global-search-v1')||!html.includes('js/app.js?v=global-search-v1')){
+if(!html.includes('css/style.css?v=customer-message-receipts-20261122')||!html.includes('js/app.js?v=delivery-readiness-1')){
   throw new Error('Global search cache version bump missing');
 }
 

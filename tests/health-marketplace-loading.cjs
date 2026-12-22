@@ -27,7 +27,7 @@ assert.match(
 );
 assert.match(
   html,
-  /js\/health\.js\?v=health-marketplace-selector-fix-1/,
+  /js\/health\.js\?v=health-stale-reload-20261019/,
   'Health marketplace script cache key must be refreshed'
 );
 
