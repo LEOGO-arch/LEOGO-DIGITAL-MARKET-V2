@@ -46,6 +46,10 @@ async function mock(page){
  await page.waitForFunction(()=>!document.querySelector('#routePackageFields').disabled);
  await page.locator('[data-product-details-toggle]').click();await page.waitForFunction(()=>document.querySelector('[data-route-delivery-quote]')?.textContent.includes('KSh 600'));
  assert.match(await page.locator('[data-route-delivery-quote]').textContent(),/1–2 days.*Expected arrival/);
+ await page.evaluate(()=>{const zone=document.querySelector('#checkoutDeliveryZone');zone.add(new Option('Pickup','pickup'));zone.value='pickup';});
+ await page.locator('[data-product-details-toggle]').click();
+ await page.waitForFunction(()=>window.calls.filter(c=>c.name==='public_route_delivery_quote').length>=2);
+ assert.equal((await page.evaluate(()=>window.calls.filter(c=>c.name==='public_route_delivery_quote').at(-1))).args.p_delivery_zone,'outside','Product quote uses selected county rather than an unselected pickup station');
  await page.screenshot({path:path.join(artifacts,'route-seller-'+viewport.width+'.png'),fullPage:true});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  // Admin uses the actual module with real controls and mocked authenticated RPCs.

@@ -16,7 +16,7 @@ function durationText(min,max){
 }
 function quoteText(q){
  if(!q)return '';
- if(q.applies===false||q.applied===false)return q.reason==='same_county'?'Existing local delivery pricing and timelines apply.':q.message||'Delivery will be confirmed by LEOGO.';
+ if(q.applies===false||q.applied===false)return ['same_county','local_delivery'].includes(q.reason)?'Existing local delivery pricing and timelines apply.':q.message||'Delivery will be confirmed by LEOGO.';
  const origin=(q.dispatch_counties||[]).join(', ')||q.dispatch_county||q.origin_county||'';
  const fee=Number(q.delivery_fee_kes);
  const duration=q.min_minutes!=null?durationText(q.min_minutes,q.max_minutes):q.duration_label||'';
@@ -118,13 +118,15 @@ async function productQuote(card){
  const details=card?.querySelector('[data-product-details]');if(!details)return;
  let node=details.querySelector('[data-route-delivery-quote]');
  if(!node){node=doc.createElement('p');node.dataset.routeDeliveryQuote='';node.setAttribute('role','status');details.append(node);}
+ const request={};productRequests.set(card,request);
  const county=$('#checkoutCounty')?.value||$('#profileCounty')?.value;
  if(!county){node.textContent='Select your delivery county to see route pricing and expected arrival.';return;}
  const productId=card.dataset.liveProductCard;if(!productId||productId.includes(':'))return;
- const request={};productRequests.set(card,request);node.textContent='Calculating route delivery…';
+ node.textContent='Calculating route delivery…';
  try{
  const db=client();if(!db){node.textContent='Delivery quote is loading. Please reopen product details shortly.';return;}
- const {data,error}=await db.rpc('public_route_delivery_quote',{p_items:[{product_id:productId,quantity:1}],p_county:county,p_delivery_zone:$('#checkoutDeliveryZone')?.value||'outside'});
+ const selectedZone=$('#checkoutDeliveryZone')?.value;
+ const {data,error}=await db.rpc('public_route_delivery_quote',{p_items:[{product_id:productId,quantity:1}],p_county:county,p_delivery_zone:['cbd','estate','outside'].includes(selectedZone)?selectedZone:'outside'});
  if(productRequests.get(card)!==request)return;
  node.textContent=error?'Route delivery quote unavailable. LEOGO will confirm the amount.':quoteText(data);
  }catch(error){if(productRequests.get(card)===request)node.textContent='Delivery quote unavailable. Please retry.';}
