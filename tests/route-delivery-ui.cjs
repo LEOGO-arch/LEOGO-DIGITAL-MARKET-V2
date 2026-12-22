@@ -31,3 +31,17 @@ assert.match(renderDispatch({seller_registered_county:'Siaya'},escapeValue),/Sel
 assert.match(renderDispatch({},escapeValue),/Dispatch location not specified/);
 assert.match(renderDispatch({dispatch_county:'<script>'},escapeValue),/&lt;script&gt;/);
 console.log('Public dispatch label: product origin priority, legacy fallback and escaping passed.');
+
+// Product estimates must identify inter-county vs same-county, and must not use
+// the text content of an unselected dropdown as a buyer county.
+const shippingSource=require('node:fs').readFileSync(require('node:path').join(__dirname,'../js/shipping-moq.js'),'utf8');
+const etaHelpers=shippingSource.slice(shippingSource.indexOf('function deliveryCountyValue()'),shippingSource.indexOf('// Admin-range product dates'));
+const deliveryApi={zoneEstimate:(_id,zone)=>zone==='inter_county'?{label:'within 2–3 days',minMinutes:2880,maxMinutes:4320}:{label:'within 30–60 mins',minMinutes:30,maxMinutes:60},kenyaDate:(_base,m)=>'date '+m};
+const etaTest=new Function('window','norm','$',etaHelpers+'; return {deliveryCountyValue,localProductEtaLabel};')({leogoDeliveryEta:deliveryApi},value=>String(value||'').trim().toLowerCase(),()=>({value:'',textContent:'Siaya Nairobi Kisumu'}));
+assert.equal(etaTest.deliveryCountyValue(),'');
+assert.match(etaTest.localProductEtaLabel('x','Siaya','',''),/Inter-county delivery estimate: within 2–3 days/);
+assert.match(etaTest.localProductEtaLabel('x','Siaya','Siaya',''),/Same-county delivery: choose/);
+assert.match(etaTest.localProductEtaLabel('x','Siaya','Siaya','cbd'),/Same-county delivery estimate: within 30–60 mins/);
+assert.match(etaTest.localProductEtaLabel('x','Nairobi','Siaya','cbd'),/Inter-county delivery estimate: within 2–3 days/);
+assert.match(etaTest.localProductEtaLabel('x','','Siaya','cbd'),/Dispatch county needs confirmation/);
+console.log('Delivery detail label, blank dropdown, same-county and inter-county cases passed.');
