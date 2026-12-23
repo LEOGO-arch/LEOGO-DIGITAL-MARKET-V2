@@ -93,26 +93,6 @@ const resetRequestForm=$('#partnerResetRequestForm'),resetUpdateForm=$('#partner
 const sellerReg=$('#sellerRegistrationForm'),approvedArea=$('#sellerApprovedArea'),sellerOnboarding=$('#sellerOnboarding'),sellerDashboard=$('#sellerDashboard'),sellerDocsForm=$('#sellerVerificationDocumentsForm');
 const sellerProfilePanel=$('#sellerProfilePanel'),sellerNotificationPanel=$('#sellerNotificationPanel'),sellerSettlementPanel=$('#sellerSettlementPanel'),sellerPendingArea=$('#sellerPendingArea'),sellerSidebar=$('#sellerSidebar'),sellerBootStatus=$('#sellerBootStatus');
 let activeRole='';
-let sellerLoadJob=null,sellerLoadGeneration=0;
-let sellerView='overview';
-const sellerNavigationKey=userId=>'leogo:partner:seller-navigation:v1:'+userId;
-function readSellerNavigation(userId=currentUser?.id){
-  if(!userId)return '';
-  try{return sessionStorage.getItem(sellerNavigationKey(userId))||'';}catch(_){return '';}
-}
-function rememberSellerNavigation(view=sellerView){
-  if(!currentUser||activeRole!=='seller')return;
-  try{sessionStorage.setItem(sellerNavigationKey(currentUser.id),view);}catch(_){}
-}
-function clearSellerNavigation(userId=currentUser?.id){
-  if(!userId)return;
-  try{sessionStorage.removeItem(sellerNavigationKey(userId));}catch(_){}
-}
-function invalidateSellerLoad(){
-  sellerLoadGeneration++;
-  sellerLoadJob?.controller?.abort();
-  sellerLoadJob=null;
-}
 let partnerNotificationRealtimeChannel=null;
 let partnerNotificationRealtimeUserId='';
 let partnerNotificationFallbackTimer=null;
@@ -308,13 +288,15 @@ function hideSellerBoot(){
 function showSellerBootError(error){
   console.error('Seller portal boot failed:',error);
   showSellerBoot(error?.message||'The Seller dashboard could not finish loading. Tap Retry.',true);
-  // Keep an already verified workspace mounted on a transient read failure.
+  sellerOnboarding.hidden=true;
+  sellerDashboard.hidden=true;
+  sellerReg.hidden=true;
   sellerShell.hidden=false;
 }
 
-$('#retrySellerBoot')?.addEventListener('click',()=>openSellerRole());
+$('#retrySellerBoot')?.addEventListener('click',()=>loadSeller());
 window.addEventListener('online',()=>{
-  if(currentUser&&activeRole==='seller'&&!sellerBootStatus?.hidden&&!sellerLoadJob)openSellerRole();
+  if(currentUser&&activeRole==='seller'&&!sellerBootStatus?.hidden&&!sellerLoadFlight)loadSeller();
 });
 
 
@@ -660,94 +642,120 @@ async function renderSellerSubcounties(preferredCode=''){
 }
 $('#sellerCounty').addEventListener('change',()=>renderSellerSubcounties());
 
-// Only retry the read-only account RPC, never a submission or payment.
-function sellerAccountRetryable(error){
-  const code=String(error?.code||error?.status||'');
-  if(['401','403','PGRST301','PGRST302','42501'].includes(code)||[401,403].includes(error?.status))return false;
-  return error?.name==='AbortError'||error?.name==='TypeError'||/^5\d\d$/.test(code)||
-    /timeout|timed out|network|fetch|connection|offline|gateway|temporarily|lock/i.test(error?.message||'');
+// Account lookup is read-only. Retry only temporary transport/server failures,
+// never authentication, permission or validation errors.
+let sellerLoadFlight=null;
+// Persist only a section name in this tab, scoped to the authenticated identity.
+const sellerNavigationKey=userId=>'leogo:partner:seller-navigation:v1:'+userId;
+function readSellerNavigation(userId=currentUser?.id){
+  if(!userId)return '';
+  try{return sessionStorage.getItem(sellerNavigationKey(userId))||'';}catch(_){return '';}
 }
-async function requestSellerAccount(job){
+function rememberSellerNavigation(view='overview'){
+  if(!currentUser||activeRole!=='seller')return;
+  try{sessionStorage.setItem(sellerNavigationKey(currentUser.id),view);}catch(_){}
+}
+function clearSellerNavigation(userId=currentUser?.id){
+  if(!userId)return;
+  try{sessionStorage.removeItem(sellerNavigationKey(userId));}catch(_){}
+}
+let sellerBootGeneration=0;
+let sellerLoadedUserId=null;
+function invalidateSellerBoot(){
+  sellerBootGeneration++;
+  sellerLoadFlight?.controller?.abort();
+  sellerLoadFlight=null;
+  sellerLoadedUserId=null;
+}
+function sellerTransientError(error){
+  const code=String(error?.code||'');
+  const status=Number(error?.status||0);
+  if([401,403].includes(status)||['42501','PGRST301','PGRST302','PGRST303'].includes(code))return false;
+  return error?.name==='SellerAccountTimeout'||[408,429,502,503,504].includes(status)||
+    /failed to fetch|network error|network request failed|load failed|fetch failed|connection (?:reset|closed)|temporarily unavailable|statement timeout/i.test(String(error?.message||''));
+}
+async function fetchSellerAccount(flight){
   const controller=new AbortController();
-  job.controller=controller;
+  flight.controller=controller;
   let timer;
   try{
+    const request=client.rpc('seller_get_own_account').abortSignal(controller.signal);
     const result=await Promise.race([
-      client.rpc('seller_get_own_account').abortSignal(controller.signal),
-      new Promise((_,reject)=>{timer=window.setTimeout(()=>{
+      request,
+      new Promise((_,reject)=>{timer=setTimeout(()=>{
+        const error=new Error('Seller account is taking longer than expected to load.');
+        error.name='SellerAccountTimeout';
+        reject(error);
         controller.abort();
-        reject(new Error('Seller account request timed out.'));
-      },25000);})
+      },30000);})
     ]);
-    if(controller.signal.aborted)throw new Error('Seller account request timed out.');
-    if(result.error)throw Object.assign(new Error(result.error.message||'Seller account could not be loaded.'),{code:result.error.code,status:result.status});
-    return result.data||null;
+    if(result?.error)throw Object.assign(new Error(result.error.message||'Seller account could not load.'),result.error,{status:result.status});
+    if(!result||!Object.hasOwn(result,'data'))throw new Error('Seller account response is unavailable.');
+    return result.data;
   }finally{
     clearTimeout(timer);
-    if(job.controller===controller)job.controller=null;
+    if(flight.controller===controller)flight.controller=null;
   }
 }
 function loadSeller(){
-  if(!currentUser||activeRole!=='seller')return Promise.resolve(false);
-  if(sellerLoadJob)return sellerLoadJob.promise;
-  const userId=currentUser.id,generation=++sellerLoadGeneration;
-  const job={controller:null,promise:null};
-  sellerLoadJob=job;
-  const isCurrent=()=>currentUser?.id===userId&&activeRole==='seller'&&generation===sellerLoadGeneration;
-  const hasWorkspace=()=>!sellerDashboard.hidden||!sellerOnboarding.hidden;
-  if(!hasWorkspace())showSellerBoot('Loading your Seller account…');
-  job.promise=(async()=>{
+  const userId=currentUser?.id;
+  if(!userId||activeRole!=='seller')return Promise.resolve(false);
+  if(sellerLoadFlight?.userId===userId)return sellerLoadFlight.promise;
+  const flight={userId,generation:++sellerBootGeneration,controller:null,promise:null};
+  sellerLoadFlight=flight;
+  const isCurrent=()=>currentUser?.id===userId&&activeRole==='seller'&&sellerBootGeneration===flight.generation;
+  const hadDashboard=sellerLoadedUserId===userId&&Boolean(seller)&&!sellerDashboard.hidden;
+  const previousView=hadDashboard?$('.seller-content.active')?.dataset.sellerContent||$('[data-seller-content].active')?.dataset.sellerContent:readSellerNavigation()||'overview';
+  flight.promise=(async()=>{
     try{
+      showSellerBoot(hadDashboard?'Refreshing your Seller account…':'Loading your Seller account…');
+      primeSellerLocationOptions();
       let account;
       for(let attempt=0;attempt<2;attempt++){
-        try{account=await requestSellerAccount(job);break;}
+        try{account=await fetchSellerAccount(flight);break;}
         catch(error){
           if(!isCurrent())return false;
-          if(attempt===1||!sellerAccountRetryable(error))throw error;
-          if(!hasWorkspace())showSellerBoot('Connection is slow. Reconnecting automatically…');
-          await new Promise(resolve=>window.setTimeout(resolve,1000));
+          if(attempt===1||!sellerTransientError(error))throw error;
+          showSellerBoot('Connection is slow. Retrying your Seller account automatically…');
+          await new Promise(resolve=>setTimeout(resolve,800));
           if(!isCurrent())return false;
         }
       }
       if(!isCurrent())return false;
-      seller=account;
-      renderSeller();
+      seller=account||null;
+      sellerLoadedUserId=userId;
+      renderSeller(readSellerNavigation()||previousView||'overview');
       hideSellerBoot();
-      if(seller)loadPartnerNotifications().catch(error=>console.warn('Seller notifications load failed:',error));
-      if(seller?.application_status==='approved'){
-        Promise.allSettled([
-          loadProducts(),loadTaxonomy(),loadSellerSettlementData(),loadSellerEarnings(),
-          loadSellerOrders(),loadSellerReviews(),loadKenyaLocations()
-        ]).then(results=>{
-          if(!isCurrent())return;
-          const labels=['products','taxonomy','settlements','earnings','orders','reviews','locations'];
-          results.forEach((result,index)=>{
-            if(result.status==='rejected')console.error('Seller '+labels[index]+' loader failed:',result.reason);
-          });
+      // Do not make dashboard access wait for these unrelated reads. Start only
+      // a small number at once so a mobile connection is not flooded.
+      const loaders=seller?.application_status==='approved'
+        ? [['notifications',loadPartnerNotifications],['products',loadProducts],['taxonomy',loadTaxonomy],['settlements',loadSellerSettlementData],['earnings',loadSellerEarnings],['orders',loadSellerOrders],['reviews',loadSellerReviews],['locations',loadKenyaLocations]]
+        : [...(seller?[['notifications',loadPartnerNotifications]]:[]),['locations',loadKenyaLocations]];
+      let next=0;
+      const worker=async()=>{
+        while(isCurrent()&&next<loaders.length){
+          const [label,load]=loaders[next++];
+          try{await load();}catch(error){console.warn('Seller '+label+' loader failed:',error);}
+        }
+      };
+      Promise.allSettled(Array.from({length:Math.min(3,loaders.length)},worker)).then(()=>{
+        if(isCurrent()&&seller?.application_status==='approved'){
           try{renderProducts();}catch(error){console.error('Seller products render failed:',error);}
-        });
-      }else{
-        loadKenyaLocations().catch(error=>console.warn('Seller locations load failed:',error));
-      }
+        }
+      });
+      if(seller)Promise.resolve().then(()=>isCurrent()&&mountPartnerSubscription('seller',sellerDashboard)).catch(()=>{});
       return true;
     }catch(error){
-      if(isCurrent()){
-        // Fail closed on explicit authorization failure, not on network loss.
-        if(['401','403','PGRST301','PGRST302','42501'].includes(String(error?.code||''))||
-          [401,403].includes(error?.status)){
-          seller=null;
-          sellerOnboarding.hidden=true;
-          sellerDashboard.hidden=true;
-          sellerReg.hidden=true;
-        }
+      if(!isCurrent())return false;
+      if(hadDashboard&&sellerTransientError(error)){
+        showSellerBoot('Connection is slow. Your previously loaded dashboard is still visible; tap Retry to refresh it.',true);
+      }else{
         showSellerBootError(error);
       }
       return false;
-    }finally{
-      if(sellerLoadJob===job)sellerLoadJob=null;
     }
-  })();
-  return job.promise;
+  })().finally(()=>{if(sellerLoadFlight===flight)sellerLoadFlight=null;});
+  return flight.promise;
 }
 
 function formatDate(value){
@@ -792,10 +800,12 @@ function downloadPartnerEarningsCsv(partnerType,report,businessName='partner'){
 }
 async function loadSellerEarnings(from=null,to=null){
   if(!currentUser||seller?.application_status!=='approved')return;
+  const loadingUserId=currentUser.id;
   const fallback=partnerRangeDates('today');
   const selectedFrom=from||$('#sellerEarningsFrom')?.value||fallback.from;
   const selectedTo=to||$('#sellerEarningsTo')?.value||fallback.to;
   const {data,error}=await client.rpc('partner_get_earnings_report',{p_partner_type:'seller',p_from:selectedFrom,p_to:selectedTo});
+  if(currentUser?.id!==loadingUserId)return;
   if(error)throw error;
   sellerEarningsReport=data||{};
   if($('#sellerEarningsFrom'))$('#sellerEarningsFrom').value=String(sellerEarningsReport.from||selectedFrom);
@@ -870,8 +880,7 @@ $('#providerDownloadEarnings')?.addEventListener('click',()=>{
 
 function showRolePicker(){
   clearSellerNavigation();
-  invalidateSellerLoad();
-  sellerView='overview';
+  invalidateSellerBoot();
   document.body.classList.remove('cyber-role-open');
   activeRole='';
   if(partnerNotificationBell)partnerNotificationBell.hidden=true;
@@ -889,14 +898,9 @@ function showRolePicker(){
 window.leogoShowPartnerRolePicker=showRolePicker;
 async function openSellerRole(){
   if(!currentUser)return;
-  if(activeRole!=='seller'||sellerShell.hidden){
-    sellerView=readSellerNavigation()||'overview';
-    sellerOnboarding.hidden=true;
-    sellerDashboard.hidden=true;
-    sellerReg.hidden=true;
-  }
+  if(activeRole==='seller'&&sellerLoadFlight&&sellerLoadFlight.userId===currentUser?.id)return sellerLoadFlight.promise;
   activeRole='seller';
-  rememberSellerNavigation();
+  rememberSellerNavigation(readSellerNavigation()||'overview');
   if(cyberShell)cyberShell.hidden=true;
   if(partnerNotificationBell)partnerNotificationBell.hidden=false;
   rolePicker.hidden=true;
@@ -907,15 +911,14 @@ async function openSellerRole(){
   if(accommodationShell)accommodationShell.hidden=true;
   if(hero)hero.hidden=true;
 
-  // A retry or repeated role-opening must not tear down the current workspace.
-  if(sellerLoadJob)return sellerLoadJob.promise;
-  if(sellerDashboard.hidden&&sellerOnboarding.hidden)showSellerBoot('Loading your Seller account…');
+  // Show visible feedback synchronously before any network request begins.
+  sellerOnboarding.hidden=true;
+  sellerDashboard.hidden=true;
+  sellerReg.hidden=true;
+  showSellerBoot('Loading your Seller account…');
   primeSellerLocationOptions();
 
-  const userId=currentUser.id;
-  const loaded=await loadSeller();
-  if(loaded&&seller&&activeRole==='seller'&&currentUser?.id===userId&&sellerView!=='subscription')
-    await mountPartnerSubscription('seller',sellerDashboard).catch(()=>{});
+  await loadSeller();
 }
 function sellerStatusCopy(state){
   if(state==='submitted')return 'Submitted to LEOGO Admin. Your application is waiting for review.';
@@ -966,7 +969,6 @@ function openSellerView(view='overview'){
     ? ['overview','products','orders','aftersales','liability','reviews','flashsale','marketday','earnings','settlements','subscription','notifications','profile','data']
     : ['overview','subscription','notifications','profile','data'];
   const resolved=allowed.includes(view)?view:'overview';
-  sellerView=resolved;
   rememberSellerNavigation(resolved);
   sellerPendingArea.hidden=!seller||seller.application_status==='approved'||resolved!=='overview';
   if(seller&&resolved!=='profile')sellerReg.hidden=true;
@@ -990,7 +992,7 @@ $$('[data-open-seller-view]').forEach(button=>button.addEventListener('click',()
 $('#sellerSidebarToggle').addEventListener('click',()=>{sellerSidebar.classList.add('open');$('#sellerSidebarScrim').classList.add('open');});
 $('#sellerSidebarScrim').addEventListener('click',closeSellerSidebar);
 
-function renderSeller(){
+function renderSeller(view='overview'){
   hideSellerBoot();
   const name=currentUser?.user_metadata?.full_name||currentUser?.email||'Partner';
   const state=seller?.application_status||'not_registered';
@@ -1046,7 +1048,7 @@ function renderSeller(){
       editButton.addEventListener('click',openSellerCorrection);
       $('#sellerRegistrationSummary').append(editButton);
     }
-    openSellerView(sellerView);
+    openSellerView(view);
   }else if(currentUser){
     $('#sellerOwnerName').value=currentUser.user_metadata?.full_name||'';
   }
@@ -1076,7 +1078,9 @@ $('#markAllSellerNotificationsRead').addEventListener('click',async()=>{
 
 async function loadPartnerNotifications(){
   if(!currentUser)return;
+  const loadingUserId=currentUser.id;
   const {data,error}=await client.from('partner_notifications').select('*').eq('partner_type','seller').order('created_at',{ascending:false}).limit(50);
+  if(currentUser?.id!==loadingUserId)return;
   if(error){console.error(error);return;}
   partnerNotifications=data||[];
   const unread=partnerNotifications.filter(n=>!n.read_at).length;
@@ -1260,11 +1264,13 @@ $('#cancelSettlementEdit').addEventListener('click',resetSettlementForm);
 
 async function loadSellerSettlementData(){
   if(!currentUser)return;
+  const loadingUserId=currentUser.id;
   const [accountsResult,settlementsResult,requestsResult]=await Promise.all([
     client.from('seller_settlement_accounts').select('*').order('created_at',{ascending:false}),
     client.from('seller_settlements').select('*').order('paid_at',{ascending:false}),
     client.from('seller_settlement_requests').select('*').order('submitted_at',{ascending:false})
   ]);
+  if(currentUser?.id!==loadingUserId)return;
   if(accountsResult.error){status($('#sellerSettlementStatus'),accountsResult.error.message,'error');return;}
   if(settlementsResult.error){status($('#sellerSettlementStatus'),settlementsResult.error.message,'error');return;}
   if(requestsResult.error){status($('#sellerSettlementRequestStatus'),requestsResult.error.message,'error');return;}
@@ -1452,10 +1458,12 @@ sellerReg.addEventListener('submit',async e=>{
     await loadPartnerNotifications().catch(()=>{});
   }else{
     status($('#sellerRegistrationStatus'),'Seller application submitted to LEOGO Admin for approval.','success');
-    await loadSeller();
-    sellerReg.hidden=true;
-    sellerDashboard.hidden=false;
-    sellerDashboard.scrollIntoView({behavior:'smooth'});
+    const loaded=await loadSeller();
+    if(loaded&&seller){
+      sellerReg.hidden=true;
+      sellerDashboard.hidden=false;
+      sellerDashboard.scrollIntoView({behavior:'smooth'});
+    }
   }
 });
 
@@ -1537,7 +1545,9 @@ function renderSellerReviews(){
 }
 async function loadSellerReviews(){
   if(!currentUser||seller?.application_status!=='approved')return;
+  const loadingUserId=currentUser.id;
   const {data,error}=await client.rpc('seller_list_product_reviews');
+  if(currentUser?.id!==loadingUserId)return;
   if(error){
     console.error('Seller product reviews could not load:',error);
     return;
@@ -1549,7 +1559,9 @@ async function loadSellerReviews(){
 
 async function loadSellerOrders(){
   if(!currentUser||seller?.application_status!=='approved')return;
+  const loadingUserId=currentUser.id;
   const {data,error}=await client.rpc('seller_list_marketplace_orders');
+  if(currentUser?.id!==loadingUserId)return;
   if(error){console.error(error);return;}
   sellerOrders=data||[];
   renderSellerOrders();
@@ -1786,6 +1798,7 @@ async function loadProducts(options={}){
     return products;
   }
 
+  const loadingUserId=currentUser.id;
   const box=$('#sellerProductList');
   if(box && !products.length){
     box.innerHTML='<div class="loading-card">Loading your saved products…</div>';
@@ -1795,18 +1808,21 @@ async function loadProducts(options={}){
     // Preferred path: one Seller-scoped backend function returns parent products
     // together with their variants, avoiding relationship/RLS race conditions.
     const {data,error}=await client.rpc('seller_list_own_products');
+    if(currentUser?.id!==loadingUserId)return [];
     if(error)throw error;
     products=Array.isArray(data)?data:[];
   }catch(rpcError){
+    if(currentUser?.id!==loadingUserId)return [];
     console.warn('Seller product RPC load failed; using direct fallback:',rpcError);
 
     // Safe fallback so the Seller is never left with a blank product list.
     const {data,error}=await client
       .from('seller_products')
       .select('*')
-      .eq('seller_id',currentUser.id)
+      .eq('seller_id',loadingUserId)
       .order('updated_at',{ascending:false});
 
+    if(currentUser?.id!==loadingUserId)return [];
     if(error){
       console.error('Seller products load failed:',error);
       products=[];
@@ -1824,6 +1840,7 @@ async function loadProducts(options={}){
         .select('*')
         .in('product_id',ids)
         .order('display_order',{ascending:true});
+      if(currentUser?.id!==loadingUserId)return [];
       if(variantError){
         console.warn('Seller product variants fallback load failed:',variantError);
       }else{
@@ -6022,31 +6039,38 @@ $('#markAllTransportNotificationsRead')?.addEventListener('click',async()=>{
   await loadTransportNotifications();
 });
 
-let partnerSessionJob=null,partnerSessionGeneration=0;
+let partnerSessionGeneration=0;
+let partnerSessionFlight=null;
 function handleSession(session){
-  const incomingUser=session?.user||null,userId=incomingUser?.id||'';
-  if(partnerSessionJob?.userId===userId)return partnerSessionJob.promise;
-  // Same authenticated identity: never reset UI or repeat the admin access lookup.
-  if(incomingUser&&currentUser?.id===userId){currentUser=incomingUser;return Promise.resolve();}
-  const generation=++partnerSessionGeneration;
-  const job={userId,promise:null};
-  partnerSessionJob=job;
-  job.promise=applyPartnerSession(session,generation).finally(()=>{
-    if(partnerSessionJob===job)partnerSessionJob=null;
+  const userId=session?.user?.id||'';
+  if(partnerSessionFlight?.userId===userId)return partnerSessionFlight.promise;
+  const flight={userId,promise:null};
+  partnerSessionFlight=flight;
+  flight.promise=applyPartnerSession(session).finally(()=>{
+    if(partnerSessionFlight===flight)partnerSessionFlight=null;
   });
-  return job.promise;
+  return flight.promise;
 }
-async function applyPartnerSession(session,generation){
+async function applyPartnerSession(session){
   const incomingUser=session?.user||null;
-  if(currentUser?.id!==incomingUser?.id){
-    if(currentUser)clearSellerNavigation();
-    invalidateSellerLoad();
-    sellerView='overview';
-    seller=null;products=[];editingProduct=null;partnerNotifications=[];sellerOrders=[];sellerReviews=[];
-    activeRole='';
-    sellerShell.hidden=true;
+  if(incomingUser&&currentUser?.id===incomingUser.id&&activeRole==='seller'){
+    currentUser=incomingUser;
+    return;
   }
-  if(incomingUser&&await rejectAdminPartnerSession(incomingUser)){
+  const generation=++partnerSessionGeneration;
+  if(!incomingUser||currentUser?.id!==incomingUser.id){
+    if(currentUser)clearSellerNavigation(currentUser.id);
+    invalidateSellerBoot();
+    if(currentUser&&incomingUser&&currentUser.id!==incomingUser.id){
+      seller=null;products=[];sellerOrders=[];sellerReviews=[];settlementAccounts=[];sellerSettlements=[];settlementRequests=[];partnerNotifications=[];sellerEarningsReport=null;
+      sellerShell.hidden=true;
+      currentUser=null;
+      activeRole='';
+    }
+  }
+  const rejected=incomingUser&&await rejectAdminPartnerSession(incomingUser);
+  if(generation!==partnerSessionGeneration)return;
+  if(rejected){
     currentUser=null;
     logout.hidden=true;
     authShell.hidden=false;
@@ -6061,17 +6085,14 @@ async function applyPartnerSession(session,generation){
     if(hero)hero.hidden=false;
     return;
   }
-  if(generation!==partnerSessionGeneration)return;
   currentUser=incomingUser;
-  if(currentUser&&readSellerNavigation()){
-    activeRole='seller';
-    sellerView=readSellerNavigation();
-  }
+  // Only restore a remembered seller role after the normal session/admin checks.
+  if(currentUser&&readSellerNavigation())activeRole='seller';
   logout.hidden=!currentUser;
   if(partnerNotificationBell)partnerNotificationBell.hidden=true;
   if(!currentUser){
     stopPartnerNotificationRealtime();
-    seller=null;products=[];sellerEarningsReport=null;provider=null;providerServices=[];providerNotifications=[];providerJobs=[];providerSettlementAccounts=[];providerSettlementRequests=[];providerSettlements=[];providerEarningsReport=null;
+    seller=null;products=[];sellerOrders=[];sellerReviews=[];settlementAccounts=[];sellerSettlements=[];settlementRequests=[];partnerNotifications=[];sellerEarningsReport=null;provider=null;providerServices=[];providerNotifications=[];providerJobs=[];providerSettlementAccounts=[];providerSettlementRequests=[];providerSettlements=[];providerEarningsReport=null;
     transportProvider=null;transportVehicles=[];transportJobs=[];transportNotifications=[];editingTransportVehicle=null;
     premiumProfile=null;premiumNotifications=[];
     accommodationProvider=null;accommodationNotifications=[];activeRole='';
@@ -6163,14 +6184,12 @@ client.auth.onAuthStateChange((event,s)=>{
     return;
   }
 
-  // Supabase may re-emit SIGNED_IN on focus or after a mobile file picker.
-  // Keep the seller (and provider) workspace mounted for the current identity.
-  if(activeRole==='seller'&&s?.user&&currentUser?.id===s.user.id&&
-    ['SIGNED_IN','INITIAL_SESSION'].includes(event)){
+  if(activeRole==='seller'&&s?.user&&currentUser?.id===s.user.id&&['SIGNED_IN','INITIAL_SESSION'].includes(event)){
     currentUser=s.user;
     return;
   }
 
+  // Returning from a mobile file picker can emit SIGNED_IN for the current user.
   // Keep the provider form mounted so its selected files and fields survive.
   if(
     activeRole==='service_provider' &&

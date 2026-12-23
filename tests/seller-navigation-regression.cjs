@@ -30,7 +30,7 @@ const buttons=views.map(v=>({dataset:{sellerView:v.dataset.sellerContent},classL
 const pending={},reg={},description={},context={
   seller:{application_status:'changes_requested'},sellerPendingArea:pending,sellerReg:reg,sellerDashboard:{},
   $$:s=>s==='[data-seller-content]'?views:buttons,$:()=>description,
-  sellerView:'overview',rememberSellerNavigation(){},sellerViewDescription:v=>v,mountPartnerSubscription:()=>Promise.resolve(),
+  rememberSellerNavigation(){},sellerViewDescription:v=>v,mountPartnerSubscription:()=>Promise.resolve(),
   loadSellerReviews:()=>Promise.resolve(),loadSellerEarnings:()=>Promise.resolve(),
   closeSellerSidebar(){},window:{scrollTo(){}},console
 };
