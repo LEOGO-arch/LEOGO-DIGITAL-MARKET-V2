@@ -1409,7 +1409,7 @@
       }, 0);
     }
     if (viewName === 'premiumaccess') updateDashboardPremiumStatus();
-    if (viewName === 'cart' && window.leogoAuth?.isAuthenticated?.()) window.setTimeout(prefillCheckoutFromPrimaryProfile, 0);
+    if (viewName === 'cart') window.setTimeout(async()=>{await refreshCheckoutLocations();if(window.leogoAuth?.isAuthenticated?.())await prefillCheckoutFromPrimaryProfile();},0);
     showCustomerView(viewName);
     customerShellModal.classList.add('is-open');
     customerShellModal.setAttribute('aria-hidden', 'false');
@@ -1455,35 +1455,7 @@
       authPreviewStatus.textContent = '';
     });
   });
-  const profileCounty = document.getElementById('profileCounty');
-  const profileSubCounty = document.getElementById('profileSubCounty');
-  // Phase 1(A) starter locations. These will be loaded from Admin-managed records later.
-  const profileSubCounties = {
-    'Siaya': ['Alego Usonga', 'Bondo', 'Gem', 'Rarieda', 'Ugenya', 'Ugunja'],
-    'Kisumu': ['Kisumu Central', 'Kisumu East', 'Kisumu West', 'Muhoroni', 'Nyakach', 'Nyando', 'Seme'],
-    'Nairobi': ['Dagoretti North', 'Dagoretti South', 'Embakasi Central', 'Embakasi East', 'Embakasi North', 'Embakasi South', 'Embakasi West', 'Kamukunji', 'Kasarani', 'Kibra', "Lang'ata", 'Makadara', 'Mathare', 'Roysambu', 'Ruaraka', 'Starehe', 'Westlands'],
-    'Kakamega': ['Butere', 'Kakamega Central', 'Kakamega East', 'Kakamega North', 'Kakamega South', 'Khwisero', 'Likuyani', 'Lugari', 'Matete', 'Mumias East', 'Mumias West', 'Navakholo'],
-    'Bungoma': ['Bumula', 'Kabuchai', 'Kanduyi', 'Kimilili', 'Mt. Elgon', 'Sirisia', 'Tongaren', 'Webuye East', 'Webuye West'],
-    'Busia': ['Budalangi', 'Butula', 'Funyula', 'Matayos', 'Nambale', 'Teso North', 'Teso South'],
-    'Homa Bay': ['Homa Bay Town', 'Ndhiwa', 'Rachuonyo East', 'Rachuonyo North', 'Rachuonyo South', 'Rangwe', 'Suba North', 'Suba South'],
-    'Migori': ['Awendo', 'Kuria East', 'Kuria West', 'Nyatike', 'Rongo', 'Suna East', 'Suna West', 'Uriri']
-  };
-  profileCounty?.addEventListener('change', () => {
-    const options = profileSubCounties[profileCounty.value] || [];
-    profileSubCounty.replaceChildren();
-    const prompt = document.createElement('option');
-    prompt.value = '';
-    prompt.textContent = options.length ? 'Select sub-county' : 'Choose a county first';
-    profileSubCounty.appendChild(prompt);
-    options.forEach((subCounty) => {
-      const option = document.createElement('option');
-      option.value = subCounty;
-      option.textContent = subCounty;
-      profileSubCounty.appendChild(option);
-    });
-    profileSubCounty.disabled = options.length === 0;
-  });
-
+  // Customer profile location controls are owned by auth.js.
   const checkoutCounty = document.getElementById('checkoutCounty');
   const checkoutSubCounty = document.getElementById('checkoutSubCounty');
   const checkoutDeliveryZone = document.getElementById('checkoutDeliveryZone');
@@ -1673,22 +1645,28 @@
     updateCheckoutReadiness();
   };
 
-  const populateCheckoutSubCounties = () => {
-    const options = profileSubCounties[checkoutCounty?.value] || [];
-    checkoutSubCounty?.replaceChildren();
-    const prompt = document.createElement('option');
-    prompt.value = '';
-    prompt.textContent = options.length ? 'Select sub-county' : 'Choose a county first';
-    checkoutSubCounty?.appendChild(prompt);
-    options.forEach((subCounty) => {
-      const option = document.createElement('option');
-      option.value = subCounty;
-      option.textContent = subCounty;
-      checkoutSubCounty?.appendChild(option);
-    });
-    if (checkoutSubCounty) checkoutSubCounty.disabled = options.length === 0;
+  const customerExperience=window.leogoCustomerExperience;
+  const renderQuickDeliveryBanner=()=>{
+    const node=document.getElementById('quickDeliveryEstimate');
+    if(node&&customerExperience)node.textContent=customerExperience.deliveryBanner(checkoutCounty?.value);
   };
-  checkoutCounty?.addEventListener('change',()=>{populateCheckoutSubCounties();updateCheckoutFees();});
+  const checkoutLocationDirectory=customerExperience?.createLocationDirectory({
+    county:checkoutCounty,subCounty:checkoutSubCounty,status:document.getElementById('checkoutLocationStatus'),
+    getClient:()=>window.leogoAuth?.client,document,
+    onChange:()=>{renderQuickDeliveryBanner();updateCheckoutFees();updateCheckoutReadiness();}
+  });
+  const refreshCheckoutLocations=()=>checkoutLocationDirectory?.refresh();
+  checkoutCounty?.addEventListener('change',()=>{
+    checkoutLocationDirectory?.populateSubCounties();
+    renderQuickDeliveryBanner();
+    updateCheckoutFees();
+  });
+  const refreshRewardTerms=customerExperience?.createRewardsDisplay({
+    node:document.getElementById('publicShoppingPointsTerms'),getAuth:()=>window.leogoAuth
+  });
+  document.addEventListener('leogo:authchange',()=>void refreshRewardTerms?.());
+  document.addEventListener('DOMContentLoaded',()=>{void refreshCheckoutLocations();void refreshRewardTerms?.();},{once:true});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshRewardTerms?.();});
 
   const prefillCheckoutFromPrimaryProfile = async () => {
     const client=window.leogoAuth?.client;
@@ -1697,20 +1675,18 @@
     const {data:profile,error}=await client.from('customer_profiles')
       .select('full_name,phone,county,sub_county,estate,nearest_landmark')
       .eq('user_id',user.id).maybeSingle();
-    if(error||!profile)return;
+    if(error||!profile||window.leogoAuth?.getUser?.()?.id!==user.id)return;
     const receiver=document.getElementById('checkoutReceiverName');
     const contact=document.getElementById('checkoutContactNumber');
     const estate=document.getElementById('checkoutEstate');
     const landmark=document.getElementById('checkoutLandmark');
     if(receiver&&!receiver.value.trim())receiver.value=profile.full_name||'';
     if(contact&&!contact.value.trim())contact.value=profile.phone||'';
-    if(checkoutCounty&&profile.county){
-      checkoutCounty.value=profile.county;
-      populateCheckoutSubCounties();
-      if(checkoutSubCounty&&profile.sub_county)checkoutSubCounty.value=profile.sub_county;
+    const prefilled=checkoutLocationDirectory?.prefill(profile.county,profile.sub_county);
+    if(prefilled){
+      if(estate&&!estate.value.trim())estate.value=profile.estate||'';
+      if(landmark&&!landmark.value.trim())landmark.value=profile.nearest_landmark||'';
     }
-    if(estate)estate.value=profile.estate||'';
-    if(landmark)landmark.value=profile.nearest_landmark||'';
     updateCheckoutReadiness();
   };
 
