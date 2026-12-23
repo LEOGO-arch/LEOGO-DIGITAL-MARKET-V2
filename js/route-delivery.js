@@ -93,10 +93,17 @@ function showVolume(){
 }
 function sellerInit(){
  const form=$('#sellerProductForm');if(!form||$('#routePackageFields'))return;
- const fieldset=doc.createElement('fieldset');fieldset.id='routePackageFields';
- fieldset.innerHTML='<legend>Dispatch location & packaged item size</legend><p>Use the approximate weight range and dimensions of one packaged unit. LEOGO calculates the cubic volume automatically.</p><div class="form-grid"><label>Dispatch county<select id="routePackage_county_code" required></select></label><label>Dispatch sub-county<select id="routePackage_sub_county_code" required></select></label>'+[['weight_min_kg','Minimum approximate weight (kg)'],['weight_max_kg','Maximum approximate weight (kg)'],['length_cm','Packaged length (cm)'],['width_cm','Packaged width (cm)'],['height_cm','Packaged height (cm)']].map(([k,label])=>'<label>'+label+'<input id="routePackage_'+k+'" type="number" min="0.000001" step="any" required></label>').join('')+'<div><strong>Packaged volume</strong><p id="routePackageVolume">Enter packaged dimensions</p></div></div><p id="routePackageStatus" role="status"></p>';
- form.querySelector('.product-actions')?.before(fieldset);
- if(!fieldset.parentNode)form.append(fieldset);
+ const fieldset=doc.createElement('fieldset');fieldset.id='routePackageFields';fieldset.className='seller-package-fields';
+ fieldset.innerHTML='<legend>Dispatch location &amp; packaged item size</legend>'+
+ '<div class="seller-package-part"><h5>Where is the item dispatched from?</h5><div class="form-grid"><label>Dispatch county *<select id="routePackage_county_code" required></select></label><label>Dispatch sub-county *<select id="routePackage_sub_county_code" required></select></label></div></div>'+
+ '<div class="seller-package-part"><h5>Approximate package weight</h5><p>Enter the minimum and maximum weight of one packaged unit in kilograms. Use the same value for both if the weight is fixed.</p><div class="form-grid">'+
+ [['weight_min_kg','Minimum weight (kg) *'],['weight_max_kg','Maximum weight (kg) *']].map(([k,label])=>'<label>'+label+'<input id="routePackage_'+k+'" type="number" min="0.000001" step="any" required></label>').join('')+'</div></div>'+
+ '<div class="seller-package-part"><h5>Packaged dimensions</h5><p>Measure the item including its packaging, in centimetres. LEOGO calculates the cubic volume automatically.</p><div class="form-grid seller-package-dimensions">'+
+ [['length_cm','Length (cm) *'],['width_cm','Width (cm) *'],['height_cm','Height (cm) *']].map(([k,label])=>'<label>'+label+'<input id="routePackage_'+k+'" type="number" min="0.000001" step="any" required></label>').join('')+'</div><div class="seller-package-volume"><strong>Calculated packaged volume</strong><p id="routePackageVolume">Enter packaged dimensions</p></div></div><p id="routePackageStatus" role="status"></p>';
+ const mount=$('#sellerProductPackageMount');
+ if(mount)mount.append(fieldset);
+ else {form.querySelector('.product-actions')?.before(fieldset);if(!fieldset.parentNode)form.append(fieldset);}
+
  input('county_code').addEventListener('change',()=>populateSubcounty());
  fieldset.addEventListener('input',showVolume);
  form.addEventListener('submit',event=>{try{api.sellerPayload();}catch(error){event.preventDefault();event.stopImmediatePropagation();status(error.message);fieldset.scrollIntoView({block:'center'});}},true);

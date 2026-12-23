@@ -156,6 +156,7 @@ function ensureProductFields(){
   const basePriceLabel=basePrice?.closest('label');
   if(basePriceLabel)basePriceLabel.hidden=false;
 
+  const mount=$('#sellerProductSellingModes',form);
   const marker=$('#restrictedCategoryNotice',form)||$('#variantSection',form)||form.lastElementChild;
   const box=document.createElement('section');
   box.id='productShippingFields';
@@ -167,10 +168,10 @@ function ensureProductFields(){
     '</div>'+
 
     '<article class="product-mode-card" data-mode-card="local">'+
-      '<label class="product-mode-switch"><input id="productLocalAvailable" type="checkbox" checked><span><b>1. Available Locally</b><small>Sell this item from local stock through the normal LEOGO cart.</small></span></label>'+
+      '<label class="product-mode-switch"><input id="productLocalAvailable" type="checkbox" checked><span><b>Available locally</b><small>Sell this item from local stock through the normal LEOGO cart.</small></span></label>'+
       '<div id="productLocalFields" class="product-mode-fields">'+
         '<div class="shipping-form-grid two">'+
-          '<div class="product-mode-price-note"><b>Local selling price</b><small>Uses the default selling price in Product Details. Each variant can keep its own price; no second local price is required.</small></div>'+
+          '<div class="product-mode-price-note"><b>Local selling price</b><small>Uses the selling price in Pricing, Stock &amp; Variants. Each variant can keep its own price; no second local price is required.</small></div>'+
           durationInput('local','Local item delivery time')+
           sellerZoneFieldsHtml()+
         '</div>'+
@@ -179,7 +180,7 @@ function ensureProductFields(){
     '</article>'+
 
     '<article class="product-mode-card international" data-mode-card="international">'+
-      '<label class="product-mode-switch"><input id="productInternationalEnabled" type="checkbox"><span><b>2. International / Imported Order</b><small>Use this when the item is ordered from outside the local market.</small></span></label>'+
+      '<label class="product-mode-switch"><input id="productInternationalEnabled" type="checkbox"><span><b>International / imported orders (optional)</b><small>Use this when the item is ordered from outside the local market.</small></span></label>'+
       '<div id="productInternationalFields" class="product-mode-fields" hidden>'+
         '<div class="shipping-form-grid">'+
           '<label>Origin country<input id="internationalOriginCountry" placeholder="e.g. China"></label>'+
@@ -196,17 +197,17 @@ function ensureProductFields(){
     '</article>'+
 
     '<article class="product-mode-card moq" data-mode-card="moq">'+
-      '<label class="product-mode-switch"><input id="productMoqEnabled" type="checkbox"><span><b>3. This Item Has an MOQ</b><small>Store the supplier or buying minimum separately. MOQ does not automatically make the item a Group Order.</small></span></label>'+
+      '<label class="product-mode-switch"><input id="productMoqEnabled" type="checkbox"><span><b>Minimum order quantity (optional)</b><small>Store the supplier or buying minimum separately. MOQ does not automatically make the item a Group Order.</small></span></label>'+
       '<div id="productMoqFields" class="product-mode-fields" hidden>'+
         '<div class="shipping-form-grid two">'+
-          '<label>Minimum Order Quantity (MOQ)<input id="productMoqMinimum" type="number" min="1" step="1"></label>'+
+          '<label>Minimum number of units (MOQ)<input id="productMoqMinimum" type="number" min="1" step="1"></label>'+
           '<label>Maximum quantity <small>(optional)</small><input id="productMoqMaximum" type="number" min="1" step="1"></label>'+
         '</div>'+
       '</div>'+
     '</article>'+
 
     '<article class="product-mode-card group" data-mode-card="group">'+
-      '<label class="product-mode-switch"><input id="productGroupEnabled" type="checkbox"><span><b>4. Send to Group / Global Orders</b><small>Only turn this on when customers should combine quantities and pay during a campaign window.</small></span></label>'+
+      '<label class="product-mode-switch"><input id="productGroupEnabled" type="checkbox"><span><b>Group / Global Orders (optional)</b><small>Only turn this on when customers should combine quantities and pay during a campaign window.</small></span></label>'+
       '<div id="groupCampaignFields" class="product-mode-fields group-campaign-fields" hidden>'+
         '<div id="groupTermsLockNote" class="group-terms-lock-note" hidden></div>'+
         '<div class="shipping-form-grid">'+
@@ -226,7 +227,7 @@ function ensureProductFields(){
     '<div class="product-mode-footnote"><b>How charges work:</b> the Seller sets the international item price and freight up to the LEOGO Distribution Center. Delivery from LEOGO to the customer is calculated from the existing LEOGO delivery rules.</div>'+
     '<div id="productShippingStatus" class="shipping-moq-status"></div>';
 
-  marker.insertAdjacentElement('beforebegin',box);
+  if(mount)mount.append(box);else marker.insertAdjacentElement('beforebegin',box);
 
   [
     'productLocalAvailable','productInternationalEnabled','productMoqEnabled','productGroupEnabled'

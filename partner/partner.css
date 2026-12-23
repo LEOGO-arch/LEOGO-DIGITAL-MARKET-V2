@@ -714,3 +714,50 @@
   #sellerDashboard #sellerSidebarToggle{display:inline-flex;min-height:44px}
   #sellerDashboard #sellerSidebar{overflow-y:auto;overscroll-behavior:contain}
 }
+
+/* Seller Add Product: ordered, responsive sections; no effect on other forms. */
+#sellerProductForm{display:block;min-width:0;max-width:100%}
+#sellerProductForm .seller-product-intro{margin-bottom:12px}
+#sellerProductForm .seller-product-intro p{font-size:14px;line-height:1.5}
+#sellerProductForm .seller-product-step{margin:14px 0;padding:18px;border:1px solid var(--line,#dce3ee);border-radius:14px;background:white;min-width:0}
+#sellerProductForm .seller-product-step-head{display:flex;align-items:flex-start;gap:12px;margin-bottom:16px}
+#sellerProductForm .seller-product-step-number{display:grid;place-items:center;flex:0 0 30px;height:30px;border-radius:9px;background:var(--navy);color:white;font-size:13px;font-weight:900}
+#sellerProductForm .seller-product-step-head div{min-width:0}
+#sellerProductForm .seller-product-step h4{margin:2px 0 4px;font-size:17px;line-height:1.3}
+#sellerProductForm .seller-product-step-head p,#sellerProductForm .seller-product-help,#sellerProductForm .seller-package-part p,#sellerProductForm .seller-product-submit>p{color:#42546b;font-size:12px;line-height:1.5;margin:0}
+#sellerProductForm .seller-product-step .form-grid,#sellerProductForm .seller-product-step .shipping-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#sellerProductForm .seller-product-step .form-grid>label,#sellerProductForm .seller-product-step .shipping-form-grid>label,#sellerProductForm .seller-product-step .mini-grid>label{min-width:0}
+#sellerProductForm input:not([type=checkbox]):not([type=radio]):not([type=hidden]),#sellerProductForm select,#sellerProductForm textarea{min-height:44px;max-width:100%;font-size:14px}
+#sellerProductForm input[type=file]{height:auto;overflow:hidden;max-width:100%}
+#sellerProductForm button{min-height:44px}
+#sellerProductForm .restricted-notice{margin-top:12px}
+#sellerProductForm .seller-product-help{display:block;font-weight:400}
+#sellerProductForm #sellerProductDraftTools:empty{display:none}
+#sellerProductForm #sellerProductDraftTools .partner-draft-actions{margin:0 0 12px}
+#sellerProductForm .seller-package-fields{border:0;padding:0;margin:0;min-width:0}
+#sellerProductForm .seller-package-fields legend{font-size:14px;font-weight:800;margin-bottom:12px}
+#sellerProductForm .seller-package-part{padding:12px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;margin-bottom:10px;min-width:0}
+#sellerProductForm .seller-package-part h5,#sellerProductForm .variant-section h5{font-size:14px;margin:0 0 6px}
+#sellerProductForm .seller-package-part p{margin-bottom:8px}
+#sellerProductForm .seller-package-dimensions{grid-template-columns:repeat(3,minmax(0,1fr))}
+#sellerProductForm .seller-package-volume{margin-top:12px;padding:10px 12px;border-radius:9px;background:#e8f1fb;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0}
+#sellerProductForm .seller-package-volume p{margin:0;color:var(--navy);font-weight:800}
+#sellerProductForm #routePackageStatus:empty,#sellerProductForm #productShippingStatus:empty,#sellerProductForm #productFormStatus:empty{display:none}
+#sellerProductForm .product-mode-settings{margin:0;border:0;padding:0;background:none;min-width:0}
+#sellerProductForm .product-mode-head{align-items:flex-start;flex-wrap:wrap;gap:8px}
+#sellerProductForm .product-mode-card{min-width:0;overflow-wrap:anywhere}
+#sellerProductForm .seller-product-submit{border-top:1px solid var(--line);padding:16px 0 0}
+#sellerProductForm .seller-product-submit .product-actions{margin-top:12px;flex-wrap:wrap}
+#sellerProductForm .seller-product-submit button[type=submit]{min-width:150px}
+#sellerProductForm :is(input,select,textarea,button):focus-visible{outline:2px solid #174f98;outline-offset:2px}
+@media(max-width:600px){
+  #sellerProductForm .seller-product-step{padding:12px;margin:12px 0}
+  #sellerProductForm .seller-product-step .form-grid,#sellerProductForm .seller-product-step .shipping-form-grid,#sellerProductForm .seller-product-step .mini-grid,#sellerProductForm .seller-package-dimensions{grid-template-columns:1fr}
+  #sellerProductForm .form-grid .wide,#sellerProductForm .shipping-form-grid .wide{grid-column:auto}
+  #sellerProductForm .seller-package-part{padding:10px}
+  #sellerProductForm .seller-product-step-head{gap:8px}
+  #sellerProductForm .seller-product-step h4{font-size:16px}
+  #sellerProductForm .product-mode-system-fee,#sellerProductForm .product-mode-head{display:grid;grid-template-columns:1fr;min-width:0}
+  #sellerProductForm .seller-product-submit .product-actions button{flex:1 1 130px}
+  #sellerProductForm .partner-draft-actions button{flex:1 1 100px}
+}
