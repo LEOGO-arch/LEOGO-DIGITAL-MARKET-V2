@@ -28,7 +28,7 @@ assert.match(health,/Upload prescription at checkout/,'prescription products mus
 
 assert.match(partnerHealth,/View Doctor Prescription/,'fulfilling Health Partner must be able to view prescription');
 assert.match(partnerHealth,/createSignedUrl\(path,300\)/,'prescription must use short-lived signed URL');
-assert.match(partnerHtml,/health\.js\?v=health-prescription-cart-1/,'partner Health cache key must refresh');
+assert.match(partnerHtml,/health\.js\?v=health-safety-phase1-20261223/,'partner Health cache key must refresh');
 
 assert.match(migration,/health-prescriptions/,'private prescription bucket must be configured');
 assert.match(migration,/prescription_required boolean/,'orders must persist prescription requirement');
