@@ -65,8 +65,22 @@
         '<td>'+esc(productTypeLabel(row.product_kind))+'</td>'+
         '<td>'+esc(classificationLabel(row.medicine_classification))+(row.requires_prescription?'<br><span class="admin-health-prescription">Prescription required</span>':'')+'</td>'+
         '<td>KSh '+Number(row.price_kes||0).toLocaleString('en-KE')+'</td>'+
-        '<td><span class="status-chip '+esc(row.approval_status)+'">'+esc(String(row.approval_status||'').replaceAll('_',' '))+'</span>'+(row.admin_notes?'<div class="admin-health-note">'+esc(row.admin_notes)+'</div>':'')+'</td>'+
+        '<td><span class="status-chip '+esc(row.approval_status)+'">'+esc(String(row.approval_status||'').replaceAll('_',' '))+'</span>'+(row.admin_notes?'<div class="admin-health-note">'+esc(row.admin_notes)+'</div>':'')+(row.approval_status==='approved'?'<div class="admin-health-order-actions"><button type="button" data-health-safety-rereview="'+esc(row.id)+'">Request Safety Re-review</button></div>':'')+'</td>'+
       '</tr>').join(''):'<tr><td colspan="6">No Health products match this filter.</td></tr>';
+      productTable.querySelectorAll('[data-health-safety-rereview]').forEach(button=>button.addEventListener('click',async()=>{
+        const notes=(window.prompt('Explain the classification or regulatory concern. This removes the approved listing from the public catalogue until partner correction and re-approval. Existing orders are unchanged.','')||'').trim();
+        if(notes.length<3||!window.confirm('Return this listing for safety re-review?'))return;
+        const original=button.textContent;button.disabled=true;button.textContent='Saving…';
+        const status=$('#adminHealthProductStatus');
+        try{
+          const {error}=await db.rpc('admin_review_health_medicine_product',{p_record_id:button.dataset.healthSafetyRereview,p_decision:'changes_requested',p_notes:notes});
+          if(error)throw error;
+          if(status){status.textContent='Listing returned for correction. Past order records were preserved.';status.className='form-status success';}
+          await load();
+        }catch(error){
+          if(status){status.textContent=error?.message||'Could not request safety re-review.';status.className='form-status error';}
+        }finally{button.disabled=false;button.textContent=original;}
+      }));
     }
 
     if($('#adminHealthOrderTotal'))$('#adminHealthOrderTotal').textContent=orders.length;
@@ -79,11 +93,13 @@
     if(orderList){
       orderList.innerHTML=orderRows.length?orderRows.map((row)=>{
         const items=Array.isArray(row.items)?row.items:[];
+        const clinicalHold=Boolean(row.prescription_required||items.some(item=>item.requires_prescription));
         return '<article class="admin-health-order-card" data-admin-health-order="'+esc(row.id)+'">'+
           '<header><div><span>'+esc(row.order_reference)+'</span><strong>'+esc(row.provider_name||'Health Partner')+'</strong><small>'+esc(new Date(row.created_at).toLocaleString('en-KE'))+'</small></div><b>KSh '+Number(row.grand_total_kes||0).toLocaleString('en-KE')+'</b></header>'+
           '<div class="admin-health-order-meta"><span><small>Customer</small><strong>'+esc(row.receiver_name||'Customer')+'</strong></span><span><small>Contact</small><strong>'+esc(row.contact_number||'')+'</strong></span><span><small>Payment</small><strong>'+esc(String(row.payment_status||'').replaceAll('_',' '))+'</strong></span><span><small>Order Status</small><strong>'+esc(String(row.order_status||'').replaceAll('_',' '))+'</strong></span></div>'+
           (row.payment_method==='cod'?'<div class="admin-health-order-meta"><span><small>COD Delivery Fee</small><strong>KSh '+Number(row.delivery_fee_kes||0).toLocaleString('en-KE')+'</strong></span><span><small>Fee Status</small><strong>'+esc(String(row.cod_delivery_fee_status||'not_required').replaceAll('_',' '))+'</strong></span></div>':'')+
           '<div class="admin-health-order-items">'+items.map((item)=>'<span>'+esc(item.product_name)+' × '+Number(item.quantity)+' <b>KSh '+Number(item.line_total_kes||0).toLocaleString('en-KE')+'</b></span>').join('')+'</div>'+
+          (clinicalHold?'<div class="admin-health-note">Prescription review required. Do not authorize preparation or dispatch while the clinical safety hold is active.</div>':'')+
           (row.payment_message?'<div class="admin-health-payment-message"><small>'+(row.payment_method==='cod'?'COD delivery fee confirmation':'Payment confirmation')+'</small><p>'+esc(row.payment_message)+'</p></div>':'')+
           (row.payment_method==='cod'&&row.cod_delivery_fee_status==='submitted'?'<div class="admin-health-order-actions"><button type="button" data-health-cod-fee-action="verify" data-health-cod-fee-order="'+esc(row.id)+'">Verify COD Delivery Fee</button><button type="button" class="danger" data-health-cod-fee-action="reject" data-health-cod-fee-order="'+esc(row.id)+'">Reject Fee Proof</button></div>':'')+
           (row.payment_method==='cod'&&row.cod_delivery_fee_status==='rejected'?'<div class="admin-health-note">COD delivery-fee proof was rejected. Customer must resolve payment before LEOGO handover.</div>':'')+
@@ -110,7 +126,7 @@
           const status=$('#adminHealthOrderStatus');
           if(status){
             status.textContent=verified
-              ?'COD delivery fee verified. Health Partner may hand the order to LEOGO when ready.'
+              ?'COD delivery fee verified. Handover remains subject to all order safety controls.'
               :'COD delivery-fee proof rejected. Health Partner remains blocked from LEOGO handover.';
             status.className='form-status success';
           }
@@ -138,7 +154,7 @@
           });
           if(error)throw error;
           const status=$('#adminHealthOrderStatus');
-          if(status){status.textContent=decision==='verify'?'Payment verified. Health Partner can now prepare the order.':'Payment rejected and both customer and Health Partner were notified.';status.className='form-status success';}
+          if(status){status.textContent=decision==='verify'?'Payment verified. Preparation remains subject to all order safety controls.':'Payment rejected and both customer and Health Partner were notified.';status.className='form-status success';}
           await load();
         }catch(error){
           const status=$('#adminHealthOrderStatus');

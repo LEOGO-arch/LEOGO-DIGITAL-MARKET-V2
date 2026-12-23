@@ -2354,7 +2354,8 @@
     }
     const detailsComplete = requiredFields.every((field) => field && field.value.trim() !== '') && validShippingPhone;
     const cartReady = typeof testCart !== 'undefined' && testCart.length > 0;
-    const ready = detailsComplete && cartReady;
+    const healthPrescriptionHold=cartReady&&healthCartRequiresPrescription();
+    const ready = detailsComplete && cartReady && !healthPrescriptionHold;
     if (continueToPayment) {
       continueToPayment.disabled = !ready;
       continueToPayment.classList.toggle('is-ready', ready);
@@ -2362,7 +2363,7 @@
     }
     if (checkoutReadinessMessage) {
       checkoutReadinessMessage.classList.toggle('is-ready', ready);
-      checkoutReadinessMessage.textContent = ready
+      checkoutReadinessMessage.textContent = healthPrescriptionHold ? 'Prescription checkout is temporarily paused; do not pay. Remove the prescription item from your cart to continue.' : ready
         ? '✓ All required details are complete. Continue to payment.'
         : cartReady
           ? isPickup
@@ -2387,6 +2388,7 @@
     return codOrderFirstReady;
   };
   continueToPayment?.addEventListener('click', async () => {
+    if(healthCartRequiresPrescription()){if(checkoutReadinessMessage)checkoutReadinessMessage.textContent='Prescription checkout is temporarily paused; do not pay.';return;}
     if (!testCart.length) {
       openCustomerShell('cart');
       return;
@@ -2451,6 +2453,7 @@
   });
 
   makeCheckoutOrder?.addEventListener('click', async () => {
+    if(healthCartRequiresPrescription()){if(paymentStepStatus)paymentStepStatus.textContent='Prescription checkout is temporarily paused; do not pay. Contact Customer Care if you already made a payment.';return;}
     if(testCart.length&&testCart.every(item=>cartItemSource(item)==='seller')){
       const oldTotal=Number(promotionQuoteValue?.grand_total_kes);
       const quote=await refreshMarketplacePromotionQuote(true);
@@ -2960,6 +2963,7 @@
 
   window.leogoAddHealthOtcToCart=(product)=>{
     if(!product||!product.id)return {ok:false,message:'Health product is unavailable.'};
+    if(product.requires_prescription)return {ok:false,message:'Prescription checkout is temporarily paused until verified pharmacist review is ready.'};
     if(product.order_mode!=='cart'||product.cart_eligible===false){
       return {ok:false,message:'This Health & Medicine item is not available for cart checkout.'};
     }
@@ -3593,12 +3597,12 @@
 
   const renderHealthMarketplaceCard = (product) => {
     const imageUrl=healthMarketplaceMediaUrl(product.image_path);
-    const canAdd=Boolean(product.cart_eligible && product.availability_status==='available' && Number(product.quantity_available||0)>0);
+    const canAdd=Boolean(!product.requires_prescription && product.cart_eligible && product.availability_status==='available' && Number(product.quantity_available||0)>0);
     const classification=product.product_kind==='pharmaceutical'
       ? healthClassificationLabel(product.medicine_classification)
       : healthProductKindLabel(product.product_kind);
     const location=[product.town,product.county].filter(Boolean).join(', ') || 'Kenya';
-    const action=canAdd
+    const action=product.requires_prescription?'<button type="button" class="live-product-cart-start" disabled>Prescription checkout paused</button>':canAdd
       ? '<button type="button" class="live-product-cart-start health-market-cart" data-health-market-add="'+receiptEscape(product.id)+'">Add to Cart</button>'
       : product.cart_eligible
         ? '<button type="button" class="live-product-cart-start" disabled>Out of Stock</button>'
@@ -3627,7 +3631,7 @@
           '<div class="live-product-detail-section"><div class="live-product-detail-label">Health classification</div><p class="live-product-description">'+receiptEscape(classification)+'</p></div>'+
           (product.description?'<div class="live-product-detail-section"><div class="live-product-detail-label">Description</div><p class="live-product-description">'+receiptEscape(product.description)+'</p></div>':'')+
           '<div class="live-product-detail-section"><div class="live-product-detail-label">Location</div><p class="live-product-description">📍 '+receiptEscape(location)+'</p></div>'+
-          (product.requires_prescription?'<div class="health-marketplace-safety-note">Doctor prescription required at checkout for this medicine.</div>':'')+
+          (product.requires_prescription?'<div class="health-marketplace-safety-note">Prescription checkout is temporarily paused pending verified pharmacist review.</div>':'')+
         '</div>'+
       '</div>'+
     '</article>';

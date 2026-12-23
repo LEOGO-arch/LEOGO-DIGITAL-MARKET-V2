@@ -115,17 +115,17 @@
       productGrid.innerHTML=rows.products.length?rows.products.map((row)=>{
         const image=imageUrl(row.image_path);
         const classification=row.product_kind==='pharmaceutical'?classificationLabel(row.medicine_classification):productKindLabel(row.product_kind);
-        const canAdd=Boolean(row.cart_eligible&&row.availability_status==='available'&&Number(row.quantity_available||0)>0);
+        const canAdd=Boolean(!row.requires_prescription&&row.cart_eligible&&row.availability_status==='available'&&Number(row.quantity_available||0)>0);
         return '<article class="health-public-product" data-health-product-id="'+esc(row.id)+'">'+
           '<div class="health-public-product-photo">'+(image?'<img src="'+esc(image)+'" alt="'+esc(row.product_name)+'">':'⚕️')+'</div>'+
           '<div class="health-public-product-body"><span>'+esc(productKindLabel(row.product_kind))+'</span><h4>'+esc(row.product_name)+'</h4>'+
           '<small>'+esc(row.provider_name)+' · 📍 '+esc([row.town,row.county].filter(Boolean).join(', ')||'Kenya')+'</small>'+
           (row.description?'<p>'+esc(row.description)+'</p>':'')+
           '<div class="health-public-badges"><em>'+esc(classification)+'</em>'+
-            (row.requires_prescription?'<em class="prescription">Prescription required</em><em>Upload prescription at checkout</em>':'')+
+            (row.requires_prescription?'<em class="prescription">Prescription required</em><em>Prescription checkout temporarily paused — clinical review pending</em>':'')+
             (!row.requires_prescription&&row.cart_eligible?'<em>Can add to cart</em>':'')+
           '</div><b>'+money(row.price_kes)+'</b>'+
-          (canAdd
+          (row.requires_prescription?'<button class="health-public-enquiry" type="button" disabled>Prescription checkout paused</button>':canAdd
             ? '<button class="health-public-enquiry health-public-cart" type="button" data-health-add-cart="'+esc(row.id)+'">Add to Cart</button>'
             : row.order_mode==='cart'
               ? '<button class="health-public-enquiry" type="button" disabled>Out of Stock</button>'

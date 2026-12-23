@@ -4,7 +4,8 @@
   "scripts": {
     "test:delivery": "node tests/route-delivery-ui.cjs && node tests/route-delivery-checkout.cjs && node tests/route-delivery-database.cjs",
     "test:delivery:browser": "node tests/route-delivery-browser.cjs",
-    "test:delivery:regression": "node tests/cod-order-first-fee-hold.cjs && node tests/delivery-duration-estimates.cjs && node tests/market-day-checkout-contract.cjs && node tests/shopping-voucher-checkout.cjs && node tests/sorting-center-network.test.cjs && node tests/sorting-center-lastmile-bridge.test.cjs && node tests/wallet-cash-isolation-and-reward-statements.cjs && node tests/admin-security-regression.test.cjs && node tests/protected-startup.cjs && node tests/customer-experience.cjs"
+    "test:delivery:regression": "node tests/cod-order-first-fee-hold.cjs && node tests/delivery-duration-estimates.cjs && node tests/market-day-checkout-contract.cjs && node tests/shopping-voucher-checkout.cjs && node tests/sorting-center-network.test.cjs && node tests/sorting-center-lastmile-bridge.test.cjs && node tests/wallet-cash-isolation-and-reward-statements.cjs && node tests/admin-security-regression.test.cjs && node tests/protected-startup.cjs && node tests/customer-experience.cjs && node tests/health-safety-phase1.cjs",
+    "test:health:safety": "node tests/health-safety-phase1.cjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.3.14",

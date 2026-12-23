@@ -191,13 +191,13 @@
             <article><span>Business Type</span><strong id="healthMedicineBusinessTypeCard">—</strong><small>Separate Health &amp; Medicine classification</small></article>
             <article><span>Products</span><strong id="healthMedicineProductCount">0</strong><small>Submitted Health listings</small></article>
             <article><span>Approved Products</span><strong id="healthMedicineApprovedCount">0</strong><small>Visible to customers</small></article>
-            <article><span>Active Orders</span><strong id="healthMedicineActiveOrders">0</strong><small>OTC / non-prescription orders</small></article>
+            <article><span>Active Orders</span><strong id="healthMedicineActiveOrders">0</strong><small>Health &amp; Medicine orders</small></article>
             <article id="healthSpecialistServicesMetric" hidden><span>Approved Services</span><strong id="healthSpecialistApprovedServices">0</strong><small>Customer-bookable professional services</small></article>
             <article id="healthSpecialistBookingsMetric" hidden><span>Service Bookings</span><strong id="healthSpecialistActiveBookings">0</strong><small>Bookings needing your attention</small></article>
             <article><span>Account Status</span><strong id="healthMedicineAccountStatus">Approved</strong><small>Admin verified partner</small></article>
           </section>
           <section class="panel health-safety-panel" id="healthMedicineProductSafetyPanel">
-            <div class="section-title"><span>REGULATED MARKETPLACE</span><h3>Medicine sellers classify each medicine before approval</h3><p>Pharmaceutical items can only be submitted by an approved Pharmacy profile. Mark each medicine as OTC or Prescription Required. Approved OTC medicine can use the cart and normal Health checkout; Prescription Required medicine remains enquiry-only.</p></div>
+            <div class="section-title"><span>REGULATED MARKETPLACE</span><h3>Medicine sellers classify each medicine before approval</h3><p>Pharmaceutical items can only be submitted by an approved Pharmacy profile. Never classify a medicine as a medical supply. Verify its category and regulatory status before submission; explicitly select OTC or Prescription Required. Prescription product approval and checkout are temporarily paused until the verified pharmacist review workflow is ready.</p></div>
           </section>
           <section class="panel health-specialist-overview-note" id="healthSpecialistOverviewNote" hidden>
             <div class="section-title"><span>VERIFIED HEALTH SPECIALIST</span><h3>List professional services and receive verified bookings</h3><p>Each service is reviewed by LEOGO Admin before publication. Customers pay the Admin-controlled LEOGO booking fee first; after verification the booking is sent to you for acceptance.</p></div>
@@ -215,6 +215,7 @@
                 <label>Product type<select id="healthMedicineProductKind" required></select></label>
                 <label id="healthMedicineClassificationLabel" hidden>Does this medicine require a prescription?
                   <select id="healthMedicineClassification">
+                    <option value="">Choose verified classification</option>
                     <option value="otc">OTC — No prescription required</option>
                     <option value="prescription_required">Prescription Required</option>
                   </select>
@@ -227,7 +228,7 @@
                 <label class="wide">Product description<textarea id="healthMedicineProductDescription" rows="3" maxlength="1800"></textarea></label>
                 <label class="wide">Product image <small>JPG, PNG or WEBP. Required for new products.</small><input id="healthMedicineProductImage" type="file" accept="image/jpeg,image/png,image/webp"></label>
               </div>
-              <div class="health-prescription-note" id="healthPrescriptionNote" hidden>Prescription-required medicines are clearly flagged for customers and remain enquiry-only. OTC medicines can be added to the Health cart after Admin approval.</div>
+              <div class="health-prescription-note" id="healthPrescriptionNote" hidden>Prescription-required medicine listings can be submitted, but approval, checkout and fulfilment are on temporary clinical safety hold until verified pharmacist review is ready.</div>
               <div class="product-actions"><button id="resetHealthMedicineProduct" class="secondary" type="button">Clear</button><button type="submit">Save &amp; Send to Admin</button></div>
               <p id="healthMedicineProductStatus" class="status"></p>
             </form>
@@ -240,7 +241,7 @@
 
         <section class="seller-view" data-health-content="orders">
           <section class="panel">
-            <div class="section-title"><span>HEALTH ORDERS</span><h3>OTC &amp; Non-Prescription Orders</h3><p>Orders appear here after a customer checks out an approved cart-eligible Health product. Till/Paybill orders must be verified by LEOGO Admin before preparation. COD orders can be accepted immediately.</p></div>
+            <div class="section-title"><span>HEALTH ORDERS</span><h3>Health &amp; Medicine Orders</h3><p>Till/Paybill orders require verified payment before preparation. COD delivery fees must be verified before handover. Prescription-required orders remain on clinical safety hold until verified pharmacist review is ready.</p></div>
             <div id="healthMedicineOrderList" class="health-order-list"><div class="empty-card">No Health &amp; Medicine orders yet.</div></div>
             <p id="healthMedicineOrderStatus" class="status"></p>
           </section>
@@ -1911,7 +1912,7 @@
 <script src="partner.js?v=route-delivery-20261222" defer></script>
 <script src="draft-recovery.js?v=partner-drafts-1" defer></script>
 <script src="market-day.js?v=market-day-v1" defer></script>
-<script src="health.js?v=portal-session-guard-1" defer></script>
+<script src="health.js?v=health-safety-phase1-20261223" defer></script>
 <script src="health-specialist.js?v=portal-session-guard-1" defer></script>
 <script src="cyber.js?v=public-image-optimization-20261116" defer></script>
 <script src="shipping-moq.js?v=seller-zone-minimum-1" defer></script>

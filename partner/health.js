@@ -250,7 +250,7 @@
     const label=$('#healthMedicineClassificationLabel');
     if(label)label.hidden=!pharma;
     const select=$('#healthMedicineClassification');
-    if(select)select.required=pharma;
+    if(select){select.required=pharma;if(!pharma)select.value='';}
     const note=$('#healthPrescriptionNote');
     if(note)note.hidden=!pharma||select?.value!=='prescription_required';
   };
@@ -304,7 +304,7 @@
       $('#healthMedicineProductName').value=row.product_name||'';
       $('#healthMedicineProductKind').value=row.product_kind||'';
       updateProductClassification();
-      $('#healthMedicineClassification').value=row.medicine_classification==='prescription_required'?'prescription_required':'otc';
+      $('#healthMedicineClassification').value=['otc','prescription_required'].includes(row.medicine_classification)?row.medicine_classification:'';
       $('#healthMedicineBrand').value=row.brand||'';
       $('#healthMedicinePrice').value=row.price_kes??'';
       $('#healthMedicineQuantity').value=row.quantity_available??'';
@@ -353,6 +353,7 @@
     }
     target.innerHTML=orders.map((row)=>{
       const items=Array.isArray(row.items)?row.items:[];
+      const clinicalHold=Boolean(row.prescription_required||items.some(item=>item.requires_prescription));
       const next=orderNextAction(row);
       const canProgress=['verified_paid','cod_due','cod_paid'].includes(row.payment_status);
       const codFeeRequired=row.payment_method==='cod'&&Number(row.delivery_fee_kes||0)>0;
@@ -367,10 +368,11 @@
         (row.prescription_required&&!row.prescription_path?'<div class="restricted-notice">Prescription-required order is missing its prescription. Do not prepare it; contact LEOGO Admin.</div>':'')+
         (!canProgress&&row.payment_status==='submitted'?'<div class="restricted-notice">Wait for LEOGO Admin to verify payment before preparing this order.</div>':'')+
         (handoverBlocked?'<div class="restricted-notice">COD delivery fee must be verified by LEOGO Admin before this order is handed to LEOGO for dispatch.</div>':'')+
-        (next&&canProgress&&!handoverBlocked?'<div class="product-actions"><button type="button" data-health-order-status="'+escapeHtml(next[0])+'" data-health-order-id="'+escapeHtml(row.id)+'">'+escapeHtml(next[1])+'</button></div>':'')+
+        (clinicalHold&&next?'<div class="restricted-notice">Clinical safety hold: prescription review by a verified pharmacist must be in place before this order can be accepted, prepared or dispatched. Contact LEOGO Admin for assistance; do not dispense.</div>':'')+
+        (next&&canProgress&&!handoverBlocked&&!clinicalHold?'<div class="product-actions"><button type="button" data-health-order-status="'+escapeHtml(next[0])+'" data-health-order-id="'+escapeHtml(row.id)+'">'+escapeHtml(next[1])+'</button></div>':'')+
       '</article>';
     }).join('');
-    $('[data-health-prescription]',target).forEach((button)=>button.addEventListener('click',async()=>{
+    $$('[data-health-prescription]',target).forEach((button)=>button.addEventListener('click',async()=>{
       const path=button.dataset.healthPrescription;
       if(!path)return;
       const original=button.textContent;
@@ -388,7 +390,7 @@
         button.textContent=original;
       }
     }));
-    $('[data-health-order-status]',target).forEach((button)=>button.addEventListener('click',async()=>{
+    $$('[data-health-order-status]',target).forEach((button)=>button.addEventListener('click',async()=>{
       const id=button.dataset.healthOrderId,statusValue=button.dataset.healthOrderStatus;
       const original=button.textContent;button.disabled=true;button.textContent='Saving…';
       try{
@@ -617,12 +619,13 @@
     if(button){button.disabled=true;button.textContent='Saving…';}
     status($('#healthMedicineProductStatus'),'Preparing Health product…');
     try{
+      const kind=$('#healthMedicineProductKind').value;
+      const classification=kind==='pharmaceutical'?$('#healthMedicineClassification').value:'non_medicine';
+      if(kind==='pharmaceutical'&&!['otc','prescription_required'].includes(classification))throw new Error('Explicitly choose the verified medicine classification.');
       const imageFile=$('#healthMedicineProductImage').files?.[0]||null;
       const existing=$('#healthMedicineExistingImagePath').value;
       if(!imageFile&&!existing)throw new Error('Add a product image.');
       const imagePath=imageFile?await uploadFile(imageFile,'health-medicine-public-media','product'):existing;
-      const kind=$('#healthMedicineProductKind').value;
-      const classification=kind==='pharmaceutical'?$('#healthMedicineClassification').value:'non_medicine';
       const {error}=await client.rpc('health_medicine_save_product',{
         p_product_id:$('#healthMedicineProductId').value||null,
         p_product_name:$('#healthMedicineProductName').value.trim(),

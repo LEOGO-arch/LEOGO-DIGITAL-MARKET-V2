@@ -1686,7 +1686,7 @@
     requestChanges.hidden = !['seller_application','seller_profile_change','seller_product','service_provider_application','service_provider_profile_change','service_listing','health_medicine_application','health_medicine_product','health_medicine_service','transport_provider_application','transport_provider_profile_change','transport_vehicle','pickup_station_application','accommodation_host','accommodation_provider_profile_change','premium_partner_profile_change','cyber_application','cyber_service','cyber_product','cyber_profile_change','premium_customer', 'premium_profile'].includes(kind) || awaitingCorrection || kind === 'customer_personal_sale' || settlementAccountApproval;
     reject.hidden = awaitingCorrection;
     approve.hidden = awaitingCorrection;
-    $('#reviewNotesLabel').textContent = requestChanges.hidden ? 'Admin notes / reason' : 'Admin notes / correction request';
+    $('#reviewNotesLabel').textContent = kind==='health_medicine_product' ? 'Classification verification evidence (approval: Classification verified: category and source; otherwise correction reason)' : requestChanges.hidden ? 'Admin notes / reason' : 'Admin notes / correction request';
     approve.textContent = kind === 'wallet_withdrawal' && item.status === 'pending_call' ? 'Mark Customer Called' : 'Approve';
     approve.dataset.reviewAction = kind === 'wallet_withdrawal' && item.status === 'pending_call' ? 'contacted' : 'approve';
     if (awaitingCorrection) {
@@ -1703,6 +1703,9 @@
     const notes = $('#reviewNotes').value.trim();
     if (['reject','changes_requested'].includes(decision) && notes.length < 3) {
       setFormStatus($('#reviewStatus'), decision === 'changes_requested' ? 'Explain what the applicant needs to correct before resubmitting.' : 'Add a clear rejection reason before rejecting.', 'error'); return;
+    }
+    if(item.kind==='health_medicine_product'&&decision==='approve'&&(notes.length<24||!/^classification verified:/i.test(notes))){
+      setFormStatus($('#reviewStatus'),'Record Classification verified: followed by the category and independent evidence/source before approving. Do not approve a product whose medicine status is uncertain.','error');return;
     }
     await withButtonLock(button, 'Saving…', async () => {
       const rpcName = item.kind==='partner_flash_sale'

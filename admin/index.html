@@ -715,7 +715,7 @@
           <div class="section-head-actions"><button data-open-view="approvals" data-filter-target="health" class="secondary-button">Open Health Approvals</button><button id="refreshHealthMedicineAdmin" class="primary-button" type="button">↻ Refresh</button></div>
         </div>
         <div class="seller-admin-summary">
-          <article><span>Health Orders</span><strong id="adminHealthOrderTotal">0</strong><small>OTC / non-prescription checkout</small></article>
+          <article><span>Health Orders</span><strong id="adminHealthOrderTotal">0</strong><small>Health &amp; Medicine checkout</small></article>
           <article><span>Specialist Bookings</span><strong id="adminHealthSpecialistBookingTotal">0</strong><small>Customer appointment requests</small></article>
           <article><span>Booking Fee Pending</span><strong id="adminHealthSpecialistPaymentPending">0</strong><small>LEOGO fee verification</small></article>
           <article><span>Health Partners</span><strong id="adminHealthPartnerTotal">0</strong><small>All retained registrations</small></article>
@@ -726,7 +726,7 @@
         </div>
 
         <section class="content-card">
-          <div class="card-head"><div><span>HEALTH ORDERS</span><h3>OTC &amp; Non-Prescription Orders</h3><p>Verify Till/Paybill payments before the Health Partner prepares the order. Prescription-required medicines never enter this queue.</p></div><select id="adminHealthOrderFilter"><option value="all">All orders</option><option value="payment_pending">Payment verification</option><option value="active">Active orders</option><option value="closed">Closed orders</option></select></div>
+          <div class="card-head"><div><span>HEALTH ORDERS</span><h3>Health &amp; Medicine Orders</h3><p>Verify Till/Paybill payments before preparation. Prescription product approval, checkout and fulfilment are temporarily on clinical safety hold until verified pharmacist review is ready. Do not take payment for prescription orders during this hold.</p></div><select id="adminHealthOrderFilter"><option value="all">All orders</option><option value="payment_pending">Payment verification</option><option value="active">Active orders</option><option value="closed">Closed orders</option></select></div>
           <div id="adminHealthOrderList" class="admin-health-order-list"><div class="loading-card">Loading Health &amp; Medicine orders…</div></div>
           <div class="form-status" id="adminHealthOrderStatus"></div>
         </section>
@@ -750,8 +750,8 @@
           <div class="responsive-table"><table><thead><tr><th>Business / Professional</th><th>Type</th><th>Location</th><th>Status</th><th>Products</th><th>Contact</th></tr></thead><tbody id="adminHealthPartnerTable"><tr><td colspan="6">Loading Health &amp; Medicine partners…</td></tr></tbody></table></div>
         </section>
         <section class="content-card">
-          <div class="card-head"><div><span>HEALTH PRODUCT CATALOGUE</span><h3>Health &amp; Medicine Products</h3><p>Products are kept separate from ordinary Seller catalogue records. Prescription-required items are flagged clearly.</p></div><select id="adminHealthProductFilter"><option value="all">All product statuses</option><option value="pending">Pending</option><option value="under_review">Under Review</option><option value="changes_requested">Changes Requested</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></div>
-          <div class="responsive-table"><table><thead><tr><th>Product</th><th>Provider</th><th>Type</th><th>Classification</th><th>Price</th><th>Status</th></tr></thead><tbody id="adminHealthProductTable"><tr><td colspan="6">Loading Health products…</td></tr></tbody></table></div>
+          <div class="card-head"><div><span>HEALTH PRODUCT CATALOGUE</span><h3>Health &amp; Medicine Products</h3><p>Products are kept separate from ordinary Seller catalogue records. Verify the product category and regulatory evidence before approval. Return incorrectly classified approved listings for safety re-review; past order records are preserved.</p></div><select id="adminHealthProductFilter"><option value="all">All product statuses</option><option value="pending">Pending</option><option value="under_review">Under Review</option><option value="changes_requested">Changes Requested</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></div>
+          <div class="responsive-table"><table><thead><tr><th>Product</th><th>Provider</th><th>Type</th><th>Classification</th><th>Price</th><th>Status</th></tr></thead><tbody id="adminHealthProductTable"><tr><td colspan="6">Loading Health products…</td></tr></tbody></table></div><div class="form-status" id="adminHealthProductStatus"></div>
         </section>
 
         <section class="content-card">
@@ -759,7 +759,7 @@
           <div class="responsive-table"><table><thead><tr><th>Service</th><th>Specialist</th><th>Mode</th><th>Duration</th><th>Provider Fee</th><th>Status</th></tr></thead><tbody id="adminHealthSpecialistServiceTable"><tr><td colspan="6">Loading Health Specialist services…</td></tr></tbody></table></div>
         </section>
 
-        <div class="approval-safety-note">Health Specialist services stay inside the regulated Health &amp; Medicine module. Approved OTC/non-prescription product orders keep their existing Health order records, and prescription-required medicines remain enquiry-only.</div>
+        <div class="approval-safety-note">Health Specialist services stay inside the regulated Health &amp; Medicine module. Approved non-prescription orders use the existing Health records. Prescription orders need private prescription upload and verified clinical review before fulfilment.</div>
       </section>
       <section class="admin-panel" data-admin-panel="settlements">
         <div class="section-head"><div><span>PARTNER FINANCE</span><h2>Partner Settlement Accounts</h2><p>Verify Seller, Service Provider and Transport Provider payout destinations, process requested payouts, or record an Admin-initiated settlement.</p></div><button id="refreshSellerSettlements" class="primary-button" type="button">↻ Refresh</button></div>
@@ -1986,7 +1986,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="../js/assisted-shopping-pdf.js?v=assisted-three-documents-20261016" defer></script>
   <script src="../js/seasonal-themes.js?v=3" defer></script>
-  <script src="admin.js?v=admin-navigation-20261223" defer></script>
+  <script src="admin.js?v=health-safety-phase1-20261223" defer></script>
 <script src="protected-startup.js?v=auth-init-20261223" defer></script>
   <script src="seasonal-schedules.js?v=1" defer></script>
   <script src="return-policy-editor.js?v=admin-policy-v1" defer></script>
@@ -2006,7 +2006,7 @@
   <script src="market-day.js?v=market-day-v1" defer></script>
   <script src="advert-event-actions.js?v=auth-init-20261223" defer></script>
   <script src="cyber.js?v=admin-navigation-20261223" defer></script>
-  <script src="health.js?v=health-runtime-guards-20261017" defer></script>
+  <script src="health.js?v=health-safety-phase1-20261223" defer></script>
   <script src="health-specialist.js?v=health-runtime-guards-20261017" defer></script>
   <script src="unified-orders.js?v=direct-order-action-20261104" defer></script>
 <script src="flash-sales.js?v=flash-sale-v1" defer></script>
