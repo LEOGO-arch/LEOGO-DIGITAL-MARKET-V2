@@ -119,6 +119,25 @@
   }
   const cartItemSource=(item)=>item?.sourceType==='health_medicine'?'health_medicine':'seller';
   const cartHasSource=(source)=>testCart.some((item)=>cartItemSource(item)===source);
+  // Local estimates require a known Seller origin matching the buyer.
+  function cartRequiresRouteQuote(items,destination,zone){
+    if(zone==='pickup')return false;
+    const sellerItems=(items||[]).filter(item=>cartItemSource(item)==='seller');
+    if(!sellerItems.length)return false;
+    const norm=value=>String(value||'').trim().toLowerCase().replace(/\s+county$/,'');
+    const buyer=norm(destination);
+    return !buyer||sellerItems.some(item=>{
+      const origin=norm(item.dispatchCounty||item.sellerRegisteredCounty);
+      return !origin||origin!==buyer;
+    });
+  }
+  function updateCartDispatchMetadata(item,product){
+    const dispatch=String(product?.dispatch_county||'');
+    const registered=String(product?.seller_registered_county||'');
+    const changed=item.dispatchCounty!==dispatch||item.sellerRegisteredCounty!==registered;
+    item.dispatchCounty=dispatch;item.sellerRegisteredCounty=registered;
+    return changed;
+  }
 
   // Lipa Pole Pole settings can finish loading while the page is still restoring
   // the customer session. Use a harmless placeholder until the full renderer is assigned.
@@ -1506,11 +1525,12 @@
     const cbdOption=checkoutDeliveryZone?.querySelector('option[value="cbd"]');
     const estateOption=checkoutDeliveryZone?.querySelector('option[value="estate"]');
     const outsideOption=checkoutDeliveryZone?.querySelector('option[value="outside"]');
-    if(cbdOption)cbdOption.textContent='Same local town — CBD ('+deliveryMoney(cbd)+')';
-    if(estateOption)estateOption.textContent='Local estate ('+deliveryMoney(estate)+')';
-    if(outsideOption)outsideOption.textContent='Outside town (from '+deliveryMoney(outside)+')';
+    const routePreview=cartRequiresRouteQuote(testCart,checkoutCounty?.value,checkoutDeliveryZone?.value);
+    if(cbdOption)cbdOption.textContent=routePreview?'Destination CBD — route quote':'Same local town — CBD ('+deliveryMoney(cbd)+')';
+    if(estateOption)estateOption.textContent=routePreview?'Destination estate — route quote':'Local estate ('+deliveryMoney(estate)+')';
+    if(outsideOption)outsideOption.textContent=routePreview?'Outside town — route quote':'Outside town (from '+deliveryMoney(outside)+')';
     const note=document.querySelector('.checkout-zone-wrap[data-admin-managed="delivery-fee-rules"] p');
-    if(note)note.textContent=deliveryRateSettings.rate_note||
+    if(note)note.textContent=routePreview?'Delivery depends on the dispatch county, destination and packaged item. LEOGO will confirm the route fee before payment.':deliveryRateSettings.rate_note||
       ('Standard '+deliveryMoney(cbd)+'/'+deliveryMoney(estate)+' rates apply to parcels below '+
        weight.toLocaleString('en-KE')+' kg and up to '+area.toLocaleString('en-KE')+
        ' m². Far locations, heavier or oversized parcels are sent to LEOGO Admin/Staff for delivery-price negotiation.');
@@ -1752,7 +1772,7 @@
     const request=++checkoutDistanceQuoteRequest;
     checkoutDistanceQuote=null;checkoutDistanceQuoteKey='';
     if(checkoutDistanceGuidance)checkoutDistanceGuidance.hidden=true;
-    if(!client||!window.leogoAuth?.isAuthenticated?.()||!['cbd','estate','outside'].includes(zone)){
+    if(!client||!window.leogoAuth?.isAuthenticated?.()||!['cbd','estate','outside'].includes(zone)||cartRequiresRouteQuote(testCart,checkoutCounty?.value,zone)){
       updateCheckoutFees();return null;
     }
     const locationLink=document.getElementById('checkoutLocationLink')?.value.trim()||'';
@@ -1786,6 +1806,7 @@
     return checkoutDistanceQuote;
   }
   function updateCheckoutFees() {
+    applyDeliveryRateLabels();
     window.leogoDeliveryEta?.showCheckout(testCart,checkoutCounty?.value,checkoutDeliveryZone?.value);
     const subtotal = Number(checkoutShell?.dataset.checkoutOriginalSubtotal || checkoutShell?.dataset.checkoutSubtotal || 0);
     const serviceRate = checkoutServiceRateFor(subtotal);
@@ -1803,14 +1824,17 @@
       const amount=Number(checkoutDistanceQuote.delivery_fee_kes);
       delivery={amount,label:deliveryMoney(amount)};
     }
+    if(cartRequiresRouteQuote(testCart,checkoutCounty?.value,checkoutDeliveryZone?.value)){
+      delivery={amount:null,label:checkoutCounty?.value?'Awaiting route quote':'Select delivery county'};
+    }
     const station = checkoutDeliveryZone?.value === 'pickup' ? selectedPickupStation() : null;
     const pickupRate = Number(station?.service_fee_percent || 0);
     const pickupFee = subtotal * (pickupRate / 100);
     if (checkoutServiceRate) checkoutServiceRate.textContent = '(' + (serviceRate * 100) + '%)';
-    if (checkoutServiceFeeValue) checkoutServiceFeeValue.textContent = 'KSh ' + Math.round(serviceFee).toLocaleString();
+    if (checkoutServiceFeeValue) checkoutServiceFeeValue.textContent = deliveryMoney(serviceFee);
     if (checkoutPickupFeeRow) checkoutPickupFeeRow.hidden = checkoutDeliveryZone?.value !== 'pickup';
     if (checkoutPickupFeeRate) checkoutPickupFeeRate.textContent = '(' + pickupRate.toLocaleString() + '%)';
-    if (checkoutPickupFeeValue) checkoutPickupFeeValue.textContent = 'KSh ' + Math.round(pickupFee).toLocaleString();
+    if (checkoutPickupFeeValue) checkoutPickupFeeValue.textContent = deliveryMoney(pickupFee);
     if (checkoutDeliveryFeeValue) checkoutDeliveryFeeValue.textContent = delivery?.label || 'Select zone';
     const grandTotal=delivery?.amount===null
       ? null
@@ -1833,22 +1857,34 @@
   let promotionQuoteAt=0;
   const promotionNode=(id)=>document.getElementById(id);
   function renderCartRouteQuote(quote,message=''){
-    if(!cartShellItems)return;
+    const cartContainer=promotionNode('cartShellItems');
+    if(!cartContainer)return;
     let node=promotionNode('cartRouteDeliverySummary');
-    if(!node){node=document.createElement('p');node.id='cartRouteDeliverySummary';node.setAttribute('role','status');cartShellItems.append(node);}
+    if(!node){node=document.createElement('p');node.id='cartRouteDeliverySummary';node.setAttribute('role','status');cartContainer.append(node);}
     if(message){node.hidden=false;node.textContent=message;return;}
     node.hidden=!quote?.applies;
     window.leogoRouteDelivery?.renderQuote(node,quote);
   }
+  function showPendingRouteQuote(){
+    if(checkoutDeliveryFeeValue)checkoutDeliveryFeeValue.textContent='Awaiting route quote';
+    if(checkoutGrandTotalValue)checkoutGrandTotalValue.textContent='Pending quote';
+    if(checkoutShell)checkoutShell.dataset.checkoutGrandTotal='0';
+    updateCheckoutPointsTotals();
+  }
   async function refreshMarketplacePromotionQuote(force=false) {
+    const request=++promotionQuoteRequest;
     const client=window.leogoAuth?.client;
     if(!client||!window.leogoAuth?.isAuthenticated?.()||!testCart.length||
-       testCart.some(item=>cartItemSource(item)!=='seller')||!checkoutDeliveryZone?.value){
+       testCart.some(item=>cartItemSource(item)!=='seller')||!checkoutDeliveryZone?.value||
+       (checkoutDeliveryZone.value!=='pickup'&&!checkoutCounty?.value)){
       promotionQuoteKey='';promotionQuoteValue=null;
       promotionNode('checkoutMarketDaySavingsRow')?.setAttribute('hidden','');
       promotionNode('checkoutLeogoDeliveryOfferRow')?.setAttribute('hidden','');
       promotionNode('checkoutRouteDeliverySummary')?.setAttribute('hidden','');
-      renderCartRouteQuote(null);
+      const status=promotionNode('checkoutPromotionQuoteStatus');
+      const pending=cartRequiresRouteQuote(testCart,checkoutCounty?.value,checkoutDeliveryZone?.value);
+      if(status)status.textContent=pending&&checkoutCounty?.value?(window.leogoAuth?.isAuthenticated?.()?'Select a delivery area for a verified route quote.':'Sign in for a verified delivery quote.'):'';
+      renderCartRouteQuote(null,pending&&checkoutCounty?.value?'Delivery fee will be confirmed before payment.':'');
       return null;
     }
     const args={
@@ -1859,17 +1895,20 @@
       p_location_link:promotionNode('checkoutLocationLink')?.value.trim()||checkoutCoordinates?.value.trim()||null,
       p_pickup_station_id:checkoutDeliveryZone.value==='pickup'?selectedPickupStation()?.id||null:null
     };
-    if(args.p_delivery_zone==='pickup'&&!args.p_pickup_station_id)return null;
+    if(args.p_delivery_zone==='pickup'&&!args.p_pickup_station_id){promotionQuoteKey='';promotionQuoteValue=null;return null;}
     const key=JSON.stringify(args);
+    const routePending=cartRequiresRouteQuote(testCart,checkoutCounty?.value,checkoutDeliveryZone?.value);
+    if(routePending&&key!==promotionQuoteKey)showPendingRouteQuote();
     // Always re-check server prices: stock, market schedules and delivery
     // campaign budgets can change while a customer has the checkout open.
-    const request=++promotionQuoteRequest;
     const quoteStatus=promotionNode('checkoutPromotionQuoteStatus');
     if(quoteStatus)quoteStatus.textContent='Checking current Market Day and delivery offers…';
-    const {data,error}=await client.rpc('customer_market_day_checkout_quote',args);
-    if(request!==promotionQuoteRequest)return null;
+    let data,error;
+    try{({data,error}=await client.rpc('customer_market_day_checkout_quote',args));}catch(cause){error=cause;}
+    if(request!==promotionQuoteRequest||!window.leogoAuth?.isAuthenticated?.())return null;
     if(error||!data){
       promotionQuoteKey='';promotionQuoteValue=null;
+      if(routePending)showPendingRouteQuote();
       if(quoteStatus)quoteStatus.textContent=error?.message||'Live checkout total is temporarily unavailable. Please retry before paying.';
       promotionNode('checkoutRouteDeliverySummary')?.setAttribute('hidden','');
       renderCartRouteQuote(null,error?.message||'Delivery quote unavailable. Select a delivery location and retry before payment.');
@@ -1929,6 +1968,7 @@
     updateCheckoutReadiness();
   });
   document.addEventListener('leogo:authchange', (event) => {
+    updateCheckoutFees();
     loadPickupStations(event.detail?.user || null);
     loadDeliveryRateSettings();
     loadOrderSettings();
@@ -2376,6 +2416,10 @@
       return;
     }
     if(testCart.every(item=>cartItemSource(item)==='seller')){
+      if(!window.leogoAuth?.isAuthenticated?.()){
+        window.leogoAuth?.requireLogin?.('Sign in to get your verified delivery quote and continue to payment. Your cart is saved on this browser.');
+        return;
+      }
       const quote=await refreshMarketplacePromotionQuote(true);
       if(!quote){
         if(checkoutReadinessMessage)checkoutReadinessMessage.textContent='Please wait for a verified checkout total before continuing to payment.';
@@ -2929,7 +2973,7 @@
               <button type="button" data-cart-action="increase" aria-label="Add another ${item.name}">＋</button>
               <button type="button" data-cart-action="remove" aria-label="Remove ${item.name}">×</button>
             </div>
-          </article>`).join('') + '<p class="test-cart-summary-note">Test cart is stored on this browser. Supabase account cart storage will be connected later.</p>';
+          </article>`).join('') + '<p class="test-cart-summary-note">Your cart is saved on this browser.</p>';
       }
     }
     updateCheckoutFees();
@@ -3807,6 +3851,12 @@
     } else {
       marketplaceProducts = Array.isArray(productResult.data) ? productResult.data : [];
       if(barProducts.length&&window.leogoAuth?.isAuthenticated?.())marketplaceProducts=marketplaceProducts.concat(barProducts);
+      let cartDispatchChanged=false;
+      testCart.filter(item=>cartItemSource(item)==='seller').forEach(item=>{
+        const product=marketplaceProducts.find(row=>String(row.id)===String(item.productId));
+        if(product&&updateCartDispatchMetadata(item,product))cartDispatchChanged=true;
+      });
+      if(cartDispatchChanged){saveTestCart();updateCheckoutFees();}
     }
 
     if (personalSaleResult.error) {
@@ -3893,6 +3943,7 @@
       }
       existing.quantity += 1;
       existing.stock = stock;
+      updateCartDispatchMetadata(existing,product);
     } else {
       testCart.push({
         id: cartId,
@@ -3901,6 +3952,8 @@
         variantName: variant?.variant_name || null,
         sellerId: product.seller_id,
         sellerName: product.seller_name,
+        dispatchCounty:product.dispatch_county||'',
+        sellerRegisteredCounty:product.seller_registered_county||'',
         name: variant ? product.product_name+' — '+variant.variant_name : product.product_name,
         productName: product.product_name,
         price: Number(sellerEffectivePrice(product,variant ? variant.price_kes : product.price_kes)),
