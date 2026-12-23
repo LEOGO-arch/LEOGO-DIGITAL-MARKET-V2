@@ -21,14 +21,14 @@ assert.match(app,/from\('health-prescriptions'\)\s*\.upload/,'checkout must uplo
 assert.match(app,/prescription_path:uploadedPrescriptionPath/,'order request must attach uploaded prescription path');
 assert.doesNotMatch(app,/!item\.healthProductId \|\| !item\.providerId \|\| item\.requiresPrescription/,'prescription items must not be rejected from Health cart checkout');
 assert.match(app,/requiresPrescription:Boolean\(product\.requires_prescription\)/,'cart must preserve authoritative prescription flag from listing');
-assert.match(app,/8\*1024\*1024/,'client must enforce 8 MB prescription limit');
+assert.match(app,/8\s*\*\s*1024\s*\*\s*1024/,'client must enforce 8 MB prescription limit');
 
 assert.match(health,/data-health-add-cart/,'approved Health products must expose Add to Cart');
-assert.match(health,/Prescription checkout temporarily paused/,'prescription products must clearly show the temporary clinical safety hold');
+assert.match(health,/Pharmacist review before payment/,'prescription products must clearly show pre-payment review');
 
 assert.match(partnerHealth,/View Doctor Prescription/,'fulfilling Health Partner must be able to view prescription');
 assert.match(partnerHealth,/createSignedUrl\(path,300\)/,'prescription must use short-lived signed URL');
-assert.match(partnerHtml,/health\.js\?v=health-safety-phase1-20261223/,'partner Health cache key must refresh');
+assert.match(partnerHtml,/health\.js\?v=health-review-phase2-20261223/,'partner Health cache key must refresh');
 
 assert.match(migration,/health-prescriptions/,'private prescription bucket must be configured');
 assert.match(migration,/prescription_required boolean/,'orders must persist prescription requirement');
