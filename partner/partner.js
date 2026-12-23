@@ -295,6 +295,9 @@ function showSellerBootError(error){
 }
 
 $('#retrySellerBoot')?.addEventListener('click',()=>loadSeller());
+window.addEventListener('online',()=>{
+  if(currentUser&&activeRole==='seller'&&!sellerBootStatus?.hidden&&!sellerLoadFlight)loadSeller();
+});
 
 
 $$('[data-auth-tab]').forEach(b=>b.addEventListener('click',()=>{$$('[data-auth-tab]').forEach(x=>x.classList.toggle('active',x===b));$$('[data-auth-form]').forEach(f=>f.classList.toggle('active',f.dataset.authForm===b.dataset.authTab));}));
@@ -642,6 +645,20 @@ $('#sellerCounty').addEventListener('change',()=>renderSellerSubcounties());
 // Account lookup is read-only. Retry only temporary transport/server failures,
 // never authentication, permission or validation errors.
 let sellerLoadFlight=null;
+// Persist only a section name in this tab, scoped to the authenticated identity.
+const sellerNavigationKey=userId=>'leogo:partner:seller-navigation:v1:'+userId;
+function readSellerNavigation(userId=currentUser?.id){
+  if(!userId)return '';
+  try{return sessionStorage.getItem(sellerNavigationKey(userId))||'';}catch(_){return '';}
+}
+function rememberSellerNavigation(view='overview'){
+  if(!currentUser||activeRole!=='seller')return;
+  try{sessionStorage.setItem(sellerNavigationKey(currentUser.id),view);}catch(_){}
+}
+function clearSellerNavigation(userId=currentUser?.id){
+  if(!userId)return;
+  try{sessionStorage.removeItem(sellerNavigationKey(userId));}catch(_){}
+}
 let sellerBootGeneration=0;
 let sellerLoadedUserId=null;
 function invalidateSellerBoot(){
@@ -688,7 +705,7 @@ function loadSeller(){
   sellerLoadFlight=flight;
   const isCurrent=()=>currentUser?.id===userId&&activeRole==='seller'&&sellerBootGeneration===flight.generation;
   const hadDashboard=sellerLoadedUserId===userId&&Boolean(seller)&&!sellerDashboard.hidden;
-  const previousView=hadDashboard?$('.seller-content.active')?.dataset.sellerContent||$('[data-seller-content].active')?.dataset.sellerContent:'overview';
+  const previousView=hadDashboard?$('.seller-content.active')?.dataset.sellerContent||$('[data-seller-content].active')?.dataset.sellerContent:readSellerNavigation()||'overview';
   flight.promise=(async()=>{
     try{
       showSellerBoot(hadDashboard?'Refreshing your Seller account…':'Loading your Seller account…');
@@ -707,7 +724,7 @@ function loadSeller(){
       if(!isCurrent())return false;
       seller=account||null;
       sellerLoadedUserId=userId;
-      renderSeller(previousView||'overview');
+      renderSeller(readSellerNavigation()||previousView||'overview');
       hideSellerBoot();
       // Do not make dashboard access wait for these unrelated reads. Start only
       // a small number at once so a mobile connection is not flooded.
@@ -862,6 +879,7 @@ $('#providerDownloadEarnings')?.addEventListener('click',()=>{
 });
 
 function showRolePicker(){
+  clearSellerNavigation();
   invalidateSellerBoot();
   document.body.classList.remove('cyber-role-open');
   activeRole='';
@@ -879,8 +897,10 @@ function showRolePicker(){
 }
 window.leogoShowPartnerRolePicker=showRolePicker;
 async function openSellerRole(){
+  if(!currentUser)return;
   if(activeRole==='seller'&&sellerLoadFlight&&sellerLoadFlight.userId===currentUser?.id)return sellerLoadFlight.promise;
   activeRole='seller';
+  rememberSellerNavigation(readSellerNavigation()||'overview');
   if(cyberShell)cyberShell.hidden=true;
   if(partnerNotificationBell)partnerNotificationBell.hidden=false;
   rolePicker.hidden=true;
@@ -949,6 +969,7 @@ function openSellerView(view='overview'){
     ? ['overview','products','orders','aftersales','liability','reviews','flashsale','marketday','earnings','settlements','subscription','notifications','profile','data']
     : ['overview','subscription','notifications','profile','data'];
   const resolved=allowed.includes(view)?view:'overview';
+  rememberSellerNavigation(resolved);
   sellerPendingArea.hidden=!seller||seller.application_status==='approved'||resolved!=='overview';
   if(seller&&resolved!=='profile')sellerReg.hidden=true;
   $$('[data-seller-content]').forEach(panel=>panel.classList.toggle('active',panel.dataset.sellerContent===resolved));
@@ -6019,7 +6040,18 @@ $('#markAllTransportNotificationsRead')?.addEventListener('click',async()=>{
 });
 
 let partnerSessionGeneration=0;
-async function handleSession(session){
+let partnerSessionFlight=null;
+function handleSession(session){
+  const userId=session?.user?.id||'';
+  if(partnerSessionFlight?.userId===userId)return partnerSessionFlight.promise;
+  const flight={userId,promise:null};
+  partnerSessionFlight=flight;
+  flight.promise=applyPartnerSession(session).finally(()=>{
+    if(partnerSessionFlight===flight)partnerSessionFlight=null;
+  });
+  return flight.promise;
+}
+async function applyPartnerSession(session){
   const incomingUser=session?.user||null;
   if(incomingUser&&currentUser?.id===incomingUser.id&&activeRole==='seller'){
     currentUser=incomingUser;
@@ -6027,6 +6059,7 @@ async function handleSession(session){
   }
   const generation=++partnerSessionGeneration;
   if(!incomingUser||currentUser?.id!==incomingUser.id){
+    if(currentUser)clearSellerNavigation(currentUser.id);
     invalidateSellerBoot();
     if(currentUser&&incomingUser&&currentUser.id!==incomingUser.id){
       seller=null;products=[];sellerOrders=[];sellerReviews=[];settlementAccounts=[];sellerSettlements=[];settlementRequests=[];partnerNotifications=[];sellerEarningsReport=null;
@@ -6053,6 +6086,8 @@ async function handleSession(session){
     return;
   }
   currentUser=incomingUser;
+  // Only restore a remembered seller role after the normal session/admin checks.
+  if(currentUser&&readSellerNavigation())activeRole='seller';
   logout.hidden=!currentUser;
   if(partnerNotificationBell)partnerNotificationBell.hidden=true;
   if(!currentUser){
@@ -6233,5 +6268,10 @@ client.auth.getSession().then(async({data,error})=>{
     }
     return;
   }
+  if(error){
+    console.warn('Partner session could not be restored:',error);
+    status($('#partnerAuthStatus'),'Could not restore your saved session. Check your connection and refresh the page.','error');
+    return;
+  }
   await handleSession(data.session);
-});})();
+}).catch(error=>console.warn('Partner session bootstrap failed:',error));})();
