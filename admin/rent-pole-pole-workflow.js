@@ -2,6 +2,7 @@
 (() => {
  'use strict';
  const db=window.leogoAdminDb,root=document.getElementById('adminRentPolePole');
+ const gate=window.leogoProtectedAdmin, permissions=['approvals.read'];
  if(!db||!root)return;
  const advanceStagingOnly=location.hostname==='leogo-phase1-staging.vincentozzomondi1997.chatgpt.site';
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -13,7 +14,9 @@
   if(!error)await load();
  };
  const load=async()=>{
+  const token=gate?.capture(permissions);if(!token)return;
   const {data:apps,error}=await db.from('rent_installment_applications').select('id,full_name,estate,status,landlord_name,landlord_account,verified_account_snapshot,landlord_verified_at,customer_accepted_at,plan_starts_on,monthly_rent,deposit_amount,payment_frequency').order('created_at',{ascending:false}).limit(80);
+  if(!gate.current(token,permissions))return;
   if(error){note.textContent='Workflow unavailable: '+error.message;return;}
   const ids=apps.map(a=>a.id);if(!ids.length){box.textContent='No applications yet.';return;}
   const [requests,claims,settlements,advances,verified]=await Promise.all([
@@ -23,6 +26,7 @@
    advanceStagingOnly?db.from('rent_advance_simulations').select('application_id,simulated_advance,created_at,status').in('application_id',ids):Promise.resolve({data:[],error:null}),
    advanceStagingOnly?db.from('rent_payment_claims').select('application_id,amount,verified_at').in('application_id',ids).eq('status','verified'):Promise.resolve({data:[],error:null})
   ]);
+  if(!gate.current(token,permissions))return;
   if([requests,claims,settlements,advances,verified].some(r=>r.error)){note.textContent='Cannot read rent workflow or staging simulation records. Check admin permissions.';return;}
   box.innerHTML=apps.map(a=>{
    const req=(requests.data||[]).filter(r=>r.application_id===a.id);
@@ -68,5 +72,5 @@
  });
  document.getElementById('rentAdminRefresh')?.addEventListener('click',load);
  document.querySelector('[data-admin-view="wallet"]')?.addEventListener('click',load);
- load();
+ gate?.watch(permissions,load,()=>{note.textContent='Waiting for verified Admin access…';box.replaceChildren();});
 })();

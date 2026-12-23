@@ -4,7 +4,8 @@
   'use strict';
 
   const db = window.leogoAdminDb;
-  if (!db) return;
+  const gate=window.leogoProtectedAdmin, permissions=['settings.manage'];
+  if (!db||!gate) return;
 
   const $ = (selector, root=document) => root.querySelector(selector);
   const $$ = (selector, root=document) => root ? Array.from(root.querySelectorAll(selector)) : [];
@@ -198,16 +199,18 @@
   };
 
   const load = async () => {
+    const token=gate.capture(permissions);if(!token)return;
     const body = $('#advertisementTableBody');
     if (body) body.innerHTML = '<tr><td colspan="5">Loading advertisements…</td></tr>';
     const { data, error } = await db.rpc('admin_list_advertisements');
+    if(!gate.current(token,permissions))return;
     if (error) {
       if (body) body.innerHTML = '<tr><td colspan="5">Advertisements could not load. Use Refresh to try again.</td></tr>';
       throw error;
     }
     state.advertisements = Array.isArray(data) ? data : [];
     await window.leogoAdvertEventEditor?.loadConfigs?.();
-    render();
+    if(gate.current(token,permissions))render();
   };
 
   window.leogoRefreshAdvertisements = load;
@@ -428,9 +431,11 @@
   };
 
   const loadRequests = async () => {
+    const token=gate.capture(permissions);if(!token)return;
     const list = $('#advertisementRequestList');
     if (list) list.innerHTML = '<div class="empty-mini">Loading customer advertisement requests…</div>';
     const { data, error } = await db.rpc('admin_list_advertisement_requests');
+    if(!gate.current(token,permissions))return;
     if (error) {
       if (list) list.innerHTML = '<div class="customer-empty-state compact"><span>⚠️</span><h4>Advertisement requests could not load</h4><p>Use Refresh to try again.</p></div>';
       throw error;
@@ -524,7 +529,10 @@
       }
     });
 
-    loadRequests().catch((error) => globalStatus(friendlyError(error),'error'));
+    gate.watch(permissions,()=>loadRequests().catch(error=>globalStatus(friendlyError(error),'error')),()=>{
+      state.requests=[];state.advertisements=[];
+      $('#advertisementRequestList')?.replaceChildren();$('#advertisementTableBody')?.replaceChildren();
+    });
 
     document.querySelectorAll('[data-admin-view="advertisements"]').forEach((button) => {
       button.addEventListener('click',() => {

@@ -2,8 +2,9 @@
 (() => {
   'use strict';
   const db=window.leogoAdminDb;
+  const gate=window.leogoProtectedAdmin, walletPermissions=['approvals.read'], reportPermissions=['approvals.read','reports.export'];
   const panel=document.querySelector('[data-admin-panel="wallet"]');
-  if(!db||!panel)return;
+  if(!db||!panel||!gate)return;
   const host=document.createElement('article');
   host.className='content-card';
   host.id='walletPartnerSettlementCard';
@@ -56,7 +57,9 @@
     deactivate.disabled=!data.enabled||busy;
   };
   async function load(){
+    const token=gate.capture(walletPermissions);if(!token)return;
     const {data,error}=await db.rpc('admin_get_wallet_partner_settlement');
+    if(!gate.current(token,walletPermissions))return;
     if(error){show('Cannot load partner settlement settings: '+error.message,true);return;}
     for(const key of ['partner_name','settlement_method','settlement_notes']){
       form.elements[key].value=data[key]||'';
@@ -96,9 +99,11 @@
   const reconciliationSummary=host.querySelector('#walletReconciliationSummary');
   const reconciliationList=host.querySelector('#walletReconciliationList');
   async function loadWalletReconciliation(){
+    const token=gate.capture(walletPermissions);if(!token)return;
     reconciliationSummary.textContent='Loading wallet order settlement records…';
     reconciliationList.replaceChildren();
     const {data,error}=await db.rpc('admin_list_wallet_order_settlement_reconciliation');
+    if(!gate.current(token,walletPermissions))return;
     if(error){reconciliationSummary.textContent='Unable to load reconciliation: '+error.message;return;}
     const rows=Array.isArray(data)?data:[];
     reconciliationSummary.textContent=rows.length+' wallet-funded seller order record(s). Amounts are indicative; use the existing settlement approval workflow for transfers.';
@@ -119,7 +124,6 @@
     table.appendChild(tbody);reconciliationList.appendChild(table);
   }
   host.querySelector('#walletReconciliationRefresh').addEventListener('click',loadWalletReconciliation);
-  document.addEventListener('leogo:admin-access-change',load);
   const financialHosts=[host,document.querySelector('[data-admin-panel="reports"]')].filter(Boolean);
   const financialSurfaces=financialHosts.map((parent)=>{
     const section=document.createElement('section');
@@ -141,8 +145,10 @@
   });
   const money=(n)=>'KSh '+Number(n||0).toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2});
   async function loadWalletFinancialReport(){
+    const token=gate.capture(reportPermissions);if(!token)return;
     financialSurfaces.forEach(surface=>{surface.statusNode.textContent='Refreshing wallet financial data…';surface.items.replaceChildren();});
     const {data,error}=await db.rpc('admin_get_wallet_checkout_financial_report');
+    if(!gate.current(token,reportPermissions))return;
     if(error){
       financialSurfaces.forEach(surface=>surface.statusNode.textContent='Report unavailable: '+error.message);
       return;
@@ -168,7 +174,11 @@
     });
   }
   financialSurfaces.forEach(surface=>surface.reload.addEventListener('click',loadWalletFinancialReport));
-  load();
-  loadWalletReconciliation();
-  loadWalletFinancialReport();
+  gate.watch(walletPermissions,async()=>{await load();await loadWalletReconciliation();},()=>{
+    last=null;form.reset();state.textContent='Waiting for verified Admin access…';readiness.textContent='';
+    activate.disabled=true;deactivate.disabled=true;show('');reconciliationSummary.textContent='Not loaded';reconciliationList.replaceChildren();
+  });
+  gate.watch(reportPermissions,loadWalletFinancialReport,()=>financialSurfaces.forEach(surface=>{
+    surface.statusNode.textContent='Waiting for verified Admin access…';surface.items.replaceChildren();
+  }));
 })();
