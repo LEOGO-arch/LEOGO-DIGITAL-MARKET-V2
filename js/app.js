@@ -2431,12 +2431,22 @@
     syncSelectedPaymentPresentation();
     return codOrderFirstReady;
   };
+  const checkHealthDeliveryScope=async(statusNode)=>{
+    if(!cartHasSource('health_medicine'))return true;
+    if(!window.leogoAuth?.isAuthenticated?.()){window.leogoAuth?.requireLogin?.('Sign in before verifying Health delivery.');return false;}
+    try{
+      const pickup=checkoutDeliveryZone?.value==='pickup'?selectedPickupStation():null;
+      const {data,error}=await window.leogoAuth.client.rpc('customer_health_checkout_scope',{p_items:rxItems(),p_zone:checkoutDeliveryZone?.value,p_county:checkoutCounty?.value||null,p_sub_county:checkoutSubCounty?.value||null,p_pickup_station:pickup?.id||null});
+      if(error||!data?.ok){if(statusNode)statusNode.textContent=error?.message||'Health delivery is not verified. Do not pay.';return false;}return true;
+    }catch(error){if(statusNode)statusNode.textContent='Health delivery could not be verified. Do not pay. Retry or contact LEOGO.';return false;}
+  };
   continueToPayment?.addEventListener('click', async () => {
     if(healthCartRequiresPrescription()&&!await refreshRxReview().catch(()=>false)){if(checkoutReadinessMessage)checkoutReadinessMessage.textContent='A current approved pharmacist review is required before payment. Do not pay yet.';return;}
     if (!testCart.length) {
       openCustomerShell('cart');
       return;
     }
+    if(!await checkHealthDeliveryScope(checkoutReadinessMessage))return;
     if(testCart.every(item=>cartItemSource(item)==='seller')){
       if(!window.leogoAuth?.isAuthenticated?.()){
         window.leogoAuth?.requireLogin?.('Sign in to get your verified delivery quote and continue to payment. Your cart is saved on this browser.');
@@ -2497,6 +2507,7 @@
   });
 
   makeCheckoutOrder?.addEventListener('click', async () => {
+    if(!await checkHealthDeliveryScope(paymentStepStatus))return;
     if(healthCartRequiresPrescription()&&!await refreshRxReview().catch(()=>false)){if(paymentStepStatus)paymentStepStatus.textContent='Prescription review changed or expired. Do not pay. Contact Customer Care if you already paid.';return;}
     if(testCart.length&&testCart.every(item=>cartItemSource(item)==='seller')){
       const oldTotal=Number(promotionQuoteValue?.grand_total_kes);
@@ -5038,7 +5049,11 @@
           : feeStatus==='verified'
             ? '<div class="cod-fee-activity-status">✓ COD service and delivery fees verified — dispatch permitted when Seller is ready.</div>'
             : '';
-      const actionButtons=
+      const healthOrder=order.order_source==='health_medicine';
+      const canConfirmHealth=healthOrder&&order.order_status==='handed_to_leogo'&&order.health_dispatch_state==='proof_recorded'&&['verified_paid','cod_paid'].includes(order.payment_status);
+      const canCancelHealth=healthOrder&&['placed','accepted','preparing','ready_for_handover'].includes(order.order_status)&&!order.health_cancel_requested_at&&order.health_dispatch_state==='not_dispatched';
+      const healthDetails=healthOrder?'<div class="cod-fee-activity-status">Health delivery: '+receiptEscape(String(order.health_dispatch_state||'not_dispatched').replaceAll('_',' '))+(order.health_tracking_reference?' · Tracking '+receiptEscape(order.health_tracking_reference):'')+(order.health_cancel_requested_at?' · Cancellation requested':'')+(order.health_refund_status==='pending'?' · Refund pending reconciliation: '+money(order.health_refund_due_kes):order.health_refund_status==='recorded'?' · Refund recorded by Admin':'')+'</div><p data-health-customer-feedback role="status"></p>':'';
+      const actionButtons=(canConfirmHealth?'<button type="button" data-health-confirm-receipt="'+receiptEscape(order.id)+'">Confirm Health Order Received</button>':'')+(canCancelHealth?'<button type="button" class="secondary" data-health-cancel-request="'+receiptEscape(order.id)+'">Request Cancellation</button>':'')+
         '<button type="button" class="customer-order-update-toggle" data-toggle-order-updates="'+receiptEscape(order.id)+'" aria-expanded="false">View Order Updates <span>⌄</span></button>'+
         (completed&&order.order_source!=='health_medicine'?'<button type="button" data-review-order="'+receiptEscape(order.id)+'">'+(orderHasProductReviews(order)?'Product Reviews':'Review Products')+'</button>'+
           '<button type="button" class="secondary" data-aftersales-order="'+receiptEscape(order.id)+'">'+(order.aftersales_case?'Aftersales · '+receiptEscape(customerAftersalesStatusText(order.aftersales_case.status)):'Apply for Aftersales')+'</button>':'');
@@ -5046,7 +5061,7 @@
       return '<article class="customer-order-card customer-order-card-compact" data-customer-order-id="'+receiptEscape(order.id)+'">'+
         '<header><div><strong>'+receiptEscape(order.order_reference)+'</strong><small>'+customerOrderFormatDate(order.created_at)+'</small></div><div><b>'+receiptEscape(customerOrderStatusText(order.order_status))+'</b><small>'+receiptEscape(customerPaymentText(order.payment_status))+'</small></div></header>'+
         '<div class="customer-order-compact-body"><div><small>ITEM</small><strong>'+itemSummary+'</strong></div><div><small>TOTAL</small><strong>'+money(order.grand_total_kes)+'</strong>'+(Number(order.reward_points_redeemed_kes||0)>0?'<span>'+money(order.reward_points_redeemed_kes)+' points · '+money(order.external_amount_due_kes)+' other payment</span>':'')+'</div></div>'+
-        '<div class="customer-order-compact-actions">'+actionButtons+'</div>'+
+        '<div class="customer-order-compact-actions">'+actionButtons+'</div>'+healthDetails+
         '<div class="customer-order-expanded" data-order-expanded hidden>'+
           '<div class="customer-order-expanded-head"><span>ORDER DETAILS & UPDATES</span><small>'+customerOrderHistory(order).length+' updates</small></div>'+
           '<ul>'+items+'</ul>'+feeForm+customerPointsOrderSummaryHtml(order)+'<div class="customer-order-sellers">'+sellers+'</div>'+rider+
@@ -5196,7 +5211,16 @@
     loadAftersalesItems(orderId);
   };
 
-  customerShellModal?.addEventListener('click',(event)=>{
+  customerShellModal?.addEventListener('click',async(event)=>{
+    const healthAction=event.target.closest?.('[data-health-confirm-receipt],[data-health-cancel-request]');
+    if(healthAction){
+      const confirmed=Boolean(healthAction.dataset.healthConfirmReceipt),id=healthAction.dataset.healthConfirmReceipt||healthAction.dataset.healthCancelRequest;
+      if(!window.confirm(confirmed?'Confirm that you personally received this Health order after verified delivery.':'Request cancellation before handover? Admin must reconcile any payment before closing the order.'))return;
+      healthAction.disabled=true;const feedback=healthAction.closest('[data-customer-order-id]')?.querySelector('[data-health-customer-feedback]');
+      try{const {error}=await window.leogoAuth.client.rpc(confirmed?'customer_confirm_health_delivery':'customer_request_health_cancellation',{p_order_id:id});if(error)throw error;if(feedback)feedback.textContent=confirmed?'Receipt confirmed.':'Cancellation requested.';await loadCustomerMarketplaceOrders();}
+      catch(error){if(feedback)feedback.textContent=error.message||'Health order action failed.';}
+      finally{healthAction.disabled=false;}return;
+    }
     const toggleButton=event.target.closest?.('[data-toggle-order-updates]');
     if(toggleButton){
       const card=toggleButton.closest('[data-customer-order-id]');
@@ -5206,7 +5230,7 @@
       expanded.hidden=!willOpen;
       toggleButton.setAttribute('aria-expanded',String(willOpen));
       toggleButton.innerHTML=willOpen?'Hide Order Updates <span>⌃</span>':'View Order Updates <span>⌄</span>';
-      if(willOpen){
+      if(willOpen&&customerMarketplaceOrders.find(row=>row.id===card.dataset.customerOrderId)?.order_source!=='health_medicine'){
         let routeDetail=expanded.querySelector('[data-order-route-pricing]');
         if(!routeDetail){routeDetail=document.createElement('p');routeDetail.dataset.orderRoutePricing='';expanded.prepend(routeDetail);}
         void window.leogoRouteDelivery?.orderSummary(routeDetail,card.dataset.customerOrderId);
