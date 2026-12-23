@@ -588,7 +588,7 @@
   <div class="health-market-shell">
     <div class="health-market-head">
       <div><span>VERIFIED HEALTH PARTNERS</span><h2>⚕️ Health &amp; Medicine</h2><p>Browse LEOGO-approved Pharmacy, Optics, Medical Supplies, Orthopaedic / Rehabilitation, Laboratory / Diagnostics and verified Health Specialists / Doctors. Health products and professional services are reviewed separately from ordinary Seller listings.</p></div>
-      <div class="health-market-safety"><strong>Regulated marketplace</strong><small>Approved non-prescription Health products may use the Health cart. Prescription checkout is temporarily paused until verified pharmacist review is ready. When it reopens, a doctor prescription must be uploaded at checkout.</small></div>
+      <div class="health-market-safety"><strong>Regulated marketplace</strong><small>Approved Health products may use the Health cart. For prescription-required medicines, a doctor prescription must be uploaded at checkout and reviewed by the verified pharmacist before payment.</small></div>
     </div>
     <div class="health-market-filters">
       <label>Business type<select id="healthMarketTypeFilter"><option value="">All Health &amp; Medicine</option><option value="pharmacy">Pharmacy / Pharmaceuticals</option><option value="optics">Optics / Optical</option><option value="medical_supplies">Medical Equipment &amp; Supplies</option><option value="orthopaedic_rehab">Orthopaedic &amp; Rehabilitation</option><option value="laboratory_diagnostics">Laboratory / Diagnostics</option><option value="health_specialist">Health Specialist / Doctor</option><option value="other_health">Other Health &amp; Medicine</option></select></label>
@@ -596,7 +596,7 @@
     </div>
     <div id="healthMarketStatus" class="health-market-status">Loading approved Health &amp; Medicine partners…</div>
     <div id="healthPartnerGrid" class="health-partner-grid"></div>
-    <div class="health-products-heading"><div><span>APPROVED HEALTH PRODUCTS</span><h3>Health &amp; Medicine Products</h3></div><small>Approved available non-prescription Health products can use cart checkout. Prescription checkout is temporarily paused; do not pay for prescription-required items during the hold.</small></div>
+    <div class="health-products-heading"><div><span>APPROVED HEALTH PRODUCTS</span><h3>Health &amp; Medicine Products</h3></div><small>Approved available products can use cart checkout. Prescription orders require verified pharmacist review. Health delivery uses verified local options; request a separate quote for inter-county Health deliveries before paying.</small></div>
     <div id="healthProductGrid" class="health-product-grid"></div>
 
     <section class="health-specialist-public-section" id="healthSpecialistServices">
@@ -1408,6 +1408,15 @@
               <div class="checkout-total-row" id="checkoutLeogoDeliveryOfferRow" hidden><span>LEOGO free delivery</span><strong id="checkoutLeogoDeliveryOfferValue">KSh 0 saved</strong></div>
               <div class="checkout-total-row grand"><span>Grand total</span><strong id="checkoutGrandTotalValue">KSh 0</strong></div>
               <p id="checkoutPromotionQuoteStatus" class="status" role="status" aria-live="polite"></p>
+              <div class="payment-proof-panel health-prescription-panel" id="healthPrescriptionPanel" hidden>
+                <strong>Doctor prescription review before payment</strong>
+                <p>Submit your prescription privately. Only the authorized pharmacy and permitted Admin can review it. Do not pay until the verified pharmacist approves the exact cart.</p>
+                <label><span>Doctor prescription</span><input id="healthPrescriptionFile" type="file" accept="application/pdf,image/jpeg,image/png,image/webp"></label>
+                <small id="healthPrescriptionFileName">PDF, JPG, PNG or WEBP · maximum 8 MB</small>
+                <button type="button" id="submitHealthPrescriptionReview">Send for pharmacist review</button>
+                <button type="button" id="refreshHealthPrescriptionReview">Refresh review status</button>
+                <p id="healthPrescriptionReviewStatus" role="status" aria-live="polite">Submit your prescription before payment.</p>
+              </div>
               <button class="checkout-confirm" id="continueToPayment" type="button" data-requires-auth data-auth-message="Please log in before continuing to payment." disabled>Continue to Payment</button>
               <p class="checkout-readiness" id="checkoutReadinessMessage" aria-live="polite">Complete all required delivery details to continue.</p>
               
@@ -1469,12 +1478,6 @@
                   <p id="checkoutCodRuleText">Cash on Delivery is only available for orders below KSh 10,000. The customer must pay the Transport &amp; Parcel Delivery fee first before the order is dispatched.</p>
                 </div>
 
-                <div class="payment-proof-panel health-prescription-panel" id="healthPrescriptionPanel" hidden>
-                  <strong>💊 Doctor prescription required</strong>
-                  <p>Your cart contains medicine that the Health Partner marked as prescription-only. Upload a clear doctor prescription before placing the order. The document is private and available only to you, the fulfilling Health Partner and authorized LEOGO Admin/Staff.</p>
-                  <label><span>Doctor prescription</span><input id="healthPrescriptionFile" type="file" accept="application/pdf,image/jpeg,image/png,image/webp"></label>
-                  <small id="healthPrescriptionFileName">PDF, JPG, PNG or WEBP · maximum 8 MB</small>
-                </div>
                 <div class="payment-proof-panel" id="standardPaymentProof" hidden>
                   <label><span id="paymentProofLabel">Paste M-Pesa payment message</span><textarea id="mpesaPaymentMessage" rows="4" placeholder="Paste the complete M-Pesa confirmation message here"></textarea></label>
                   <label class="payment-paid-check"><input id="markPaymentPaid" type="checkbox"><span id="markPaymentPaidLabel">I confirm that I have paid and want to mark this payment as paid.</span></label>
@@ -1834,7 +1837,7 @@
   </div>
 </section>
 <footer class="site-footer"><strong>LEOGO DIGITAL MARKET</strong><p>Everything you need. Delivered.</p><a href="partner/" style="display:inline-block;margin:6px 12px 6px 0;font-weight:800;color:#ff7200">Join LEOGO as a Partner →</a><a href="/seo-catalogue/" style="display:inline-block;margin:6px 12px 6px 0;font-weight:800;color:#ff7200">Browse product catalogue →</a><a href="/return-policy/" style="display:inline-block;margin:6px 12px 6px 0;font-weight:800;color:#ff7200">Returns &amp; Refunds</a><small>From the Market To Your Comfort.</small></footer><script src="js/vendor/supabase-2.116.0.min.js?v=pickup-station-1" defer></script>
-  <script src="js/runtime-monitor.js?v=diagnosis-safety-1" defer></script><script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js" defer></script><script src="js/public-image-optimization.js?v=1" defer></script><script src="js/customer-experience.js?v=1" defer></script><script src="js/app.js?v=health-safety-phase1-20261223" defer></script><script src="js/auth.js?v=advertisement-runtime-bridge-1" defer></script><script src="js/public-business-contact.js?v=1" defer></script><script src="js/whatsapp-contact.js?v=public-contact-20261222" defer></script><script src="js/seasonal-themes.js?v=3" defer></script><script src="js/theme.js?v=seasonal-schedules-1" defer></script><script src="js/payments.js?v=account-instructions-20261030" defer></script><script src="js/accommodation.js?v=booking-history-runtime-20261019" defer></script><script src="js/cyber.js?v=account-instructions-20261030" defer></script><script src="js/health.js?v=health-safety-phase1-20261223" defer></script><script src="js/health-specialist.js?v=health-loading-stability-20261017" defer></script><script src="js/shipping-moq.js?v=dispatch-eta-label-20261222" defer></script><script src="js/delivery-eta.js?v=zone-fee-eta-1" defer></script><script src="js/wallet.js?v=public-contact-20261222" defer></script>
+  <script src="js/runtime-monitor.js?v=diagnosis-safety-1" defer></script><script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js" defer></script><script src="js/public-image-optimization.js?v=1" defer></script><script src="js/customer-experience.js?v=1" defer></script><script src="js/app.js?v=health-review-phase2-20261223" defer></script><script src="js/auth.js?v=advertisement-runtime-bridge-1" defer></script><script src="js/public-business-contact.js?v=1" defer></script><script src="js/whatsapp-contact.js?v=public-contact-20261222" defer></script><script src="js/seasonal-themes.js?v=3" defer></script><script src="js/theme.js?v=seasonal-schedules-1" defer></script><script src="js/payments.js?v=account-instructions-20261030" defer></script><script src="js/accommodation.js?v=booking-history-runtime-20261019" defer></script><script src="js/cyber.js?v=account-instructions-20261030" defer></script><script src="js/health.js?v=health-review-phase2-20261223" defer></script><script src="js/health-specialist.js?v=health-loading-stability-20261017" defer></script><script src="js/shipping-moq.js?v=dispatch-eta-label-20261222" defer></script><script src="js/delivery-eta.js?v=zone-fee-eta-1" defer></script><script src="js/wallet.js?v=public-contact-20261222" defer></script>
 <script src="js/referrals.js?v=referral-share-earn-v1" defer></script><script src="js/vacant-houses.js?v=property-card-fix-20261125" defer></script><script src="js/loans.js?v=rent-advance-requests-1" defer></script><script src="js/feedback-testimonials.js?v=feedback-testimonials-v1" defer></script><script src="js/assisted-shopping.js?v=diagnosis-safety-1" defer></script><script src="js/advert-event-actions.js?v=account-instructions-20261030" defer></script><script src="js/premium.js?v=account-instructions-20261030" defer></script><script src="js/notifications.js?v=wallet-notifications-1" defer></script><script src="js/customer-message-preferences.js?v=customer-messaging-v1" defer></script><script src="js/aftersales-negotiation.js?v=exchange-single-card-1" defer></script>
 <script src="js/rent-pole-pole.js?v=rent-installment-floor-20261123" defer></script>
 <script src="js/rent-pole-pole-workflow.js?v=workflow-v2" defer></script>

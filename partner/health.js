@@ -12,6 +12,7 @@
   let account=null;
   let products=[];
   let orders=[];
+  let settlements=new Map();
   let notifications=[];
   let counties=[];
   let subcounties=[];
@@ -353,9 +354,9 @@
     }
     target.innerHTML=orders.map((row)=>{
       const items=Array.isArray(row.items)?row.items:[];
-      const clinicalHold=Boolean(row.prescription_required||items.some(item=>item.requires_prescription));
+      const clinicalHold=Boolean(row.prescription_required||items.some(item=>item.requires_prescription))&&!row.prescription_review_id;
       const next=orderNextAction(row);
-      const canProgress=['verified_paid','cod_due','cod_paid'].includes(row.payment_status);
+      const canProgress=['verified_paid','cod_due','cod_paid'].includes(row.payment_status)&&!row.health_cancel_requested_at;
       const codFeeRequired=row.payment_method==='cod'&&Number(row.delivery_fee_kes||0)>0;
       const codFeeVerified=!codFeeRequired||row.cod_delivery_fee_status==='verified';
       const handoverBlocked=next?.[0]==='handed_to_leogo'&&!codFeeVerified;
@@ -364,11 +365,12 @@
         '<div class="health-order-meta"><span><small>Payment</small><strong>'+escapeHtml(paymentStatusLabel(row.payment_status))+'</strong></span><span><small>Delivery</small><strong>'+escapeHtml(String(row.delivery_zone||'').replaceAll('_',' '))+'</strong></span><span><small>Customer</small><strong>'+escapeHtml(row.receiver_name||'Customer')+'</strong></span><span><small>Phone</small><strong>'+escapeHtml(row.contact_number||'')+'</strong></span></div>'+
         (codFeeRequired?'<div class="health-order-meta"><span><small>COD delivery fee</small><strong>KSh '+Number(row.delivery_fee_kes||0).toLocaleString('en-KE')+'</strong></span><span><small>Fee verification</small><strong>'+escapeHtml(String(row.cod_delivery_fee_status||'awaiting_payment').replaceAll('_',' '))+'</strong></span></div>':'')+
         '<div class="health-order-items">'+items.map((item)=>'<span><strong>'+escapeHtml(item.product_name)+'</strong><small>'+Number(item.quantity)+' × KSh '+Number(item.unit_price_kes||0).toLocaleString('en-KE')+(item.requires_prescription?' · Prescription required':'')+'</small></span>').join('')+'</div>'+
+        '<div class="restricted-notice">LEOGO delivery: '+escapeHtml(String(row.health_dispatch_state||'not_dispatched').replaceAll('_',' '))+(row.health_tracking_reference?' · '+escapeHtml(row.health_tracking_reference):'')+(row.health_cancel_requested_at?' · Customer cancellation requested; stop preparation and contact Admin.':'')+(settlements.has(row.id)?' · Settlement recorded KSh '+Number(settlements.get(row.id).amount_kes).toLocaleString('en-KE'):'')+'</div>'+
         (row.prescription_required&&row.prescription_path?'<div class="product-actions"><button type="button" class="secondary" data-health-prescription="'+escapeHtml(row.prescription_path)+'">View Doctor Prescription</button></div>':'')+
         (row.prescription_required&&!row.prescription_path?'<div class="restricted-notice">Prescription-required order is missing its prescription. Do not prepare it; contact LEOGO Admin.</div>':'')+
         (!canProgress&&row.payment_status==='submitted'?'<div class="restricted-notice">Wait for LEOGO Admin to verify payment before preparing this order.</div>':'')+
         (handoverBlocked?'<div class="restricted-notice">COD delivery fee must be verified by LEOGO Admin before this order is handed to LEOGO for dispatch.</div>':'')+
-        (clinicalHold&&next?'<div class="restricted-notice">Clinical safety hold: prescription review by a verified pharmacist must be in place before this order can be accepted, prepared or dispatched. Contact LEOGO Admin for assistance; do not dispense.</div>':'')+
+        (clinicalHold&&next?'<div class="restricted-notice">Clinical safety hold: this order has no verified prescription review. Contact LEOGO Admin; do not dispense.</div>':'')+
         (next&&canProgress&&!handoverBlocked&&!clinicalHold?'<div class="product-actions"><button type="button" data-health-order-status="'+escapeHtml(next[0])+'" data-health-order-id="'+escapeHtml(row.id)+'">'+escapeHtml(next[1])+'</button></div>':'')+
       '</article>';
     }).join('');
@@ -405,11 +407,35 @@
       }
     }));
   };
+  async function loadRxReviews(){
+    const target=$('#healthPrescriptionReviewList'), notice=$('#healthPrescriptionPartnerStatus');
+    if(!target)return;
+    const {data,error}=await client.rpc('health_list_own_prescription_reviews');
+    if(error){target.textContent='Prescription reviews unavailable. Refresh or contact Admin.';return;}
+    const rows=Array.isArray(data)?data:[];
+    target.innerHTML=rows.length?rows.map(r=>'<article class="health-order-card"><strong>Prescription review · '+escapeHtml(r.status)+'</strong><small>'+escapeHtml(new Date(r.submitted_at).toLocaleString('en-KE'))+'</small><div class="health-order-items">'+(r.items||[]).map(item=>'<span>'+escapeHtml(item.name)+' × '+escapeHtml(item.quantity)+'</span>').join('')+'</div><div class="product-actions"><button type="button" data-rx-view="'+escapeHtml(r.prescription_path)+'">View private doctor prescription</button>'+(r.status==='pending'?'<button type="button" data-rx-approve="'+escapeHtml(r.review_id)+'">Approve exact cart</button><button type="button" data-rx-decline="'+escapeHtml(r.review_id)+'">Decline review</button>':'')+'</div></article>').join(''):'<div class="empty-card">No current prescription requests, or physical pharmacist verification is not active.</div>';
+    $$('[data-rx-view]',target).forEach(button=>button.addEventListener('click',async()=>{
+      const {data,error}=await client.storage.from('health-prescriptions').createSignedUrl(button.dataset.rxView,300);
+      if(error||!data?.signedUrl){status(notice,error?.message||'Prescription unavailable.','error');return;}
+      window.open(data.signedUrl,'_blank','noopener');
+    }));
+    $$('[data-rx-approve],[data-rx-decline]',target).forEach(button=>button.addEventListener('click',async()=>{
+      const approve=Boolean(button.dataset.rxApprove),id=button.dataset.rxApprove||button.dataset.rxDecline;
+      let reason=null;
+      if(!approve){reason=window.prompt('Choose one reason: document_unreadable, requires_clarification, cannot_fulfil','requires_clarification');if(!['document_unreadable','requires_clarification','cannot_fulfil'].includes(reason))return;}
+      if(!window.confirm(approve?'As the physically verified pharmacist for this account, confirm that you personally reviewed the valid prescription and exact product quantities and can fulfil this request lawfully. This permits payment; it does not confirm payment or dispense medicine.':'Decline prescription review? The customer will not be asked to pay for this request.'))return;
+      button.disabled=true;
+      try{const {error}=await client.rpc('health_review_prescription',{p_review_id:id,p_decision:approve?'approved':'declined',p_reason:reason});if(error)throw error;status(notice,'Review recorded.','success');await loadRxReviews();}
+      catch(error){status(notice,error.message||'Review failed.','error');}finally{button.disabled=false;}
+    }));
+  }
   async function loadOrders(){
     const {data,error}=await client.rpc('health_medicine_list_own_orders');
     if(error)throw error;
     orders=Array.isArray(data)?data:[];
+    try{const result=await client.rpc('health_list_own_settlements');settlements=new Map(!result.error&&Array.isArray(result.data)?result.data.map(row=>[row.order_id,row]):[]);}catch(_error){settlements.clear();}
     renderOrders();
+    await loadRxReviews().catch(()=>{status($('#healthPrescriptionPartnerStatus'),'Prescription reviews unavailable. Refresh before acting.','error');});
   }
 
   const renderNotifications=()=>{

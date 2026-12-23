@@ -726,7 +726,7 @@
         </div>
 
         <section class="content-card">
-          <div class="card-head"><div><span>HEALTH ORDERS</span><h3>Health &amp; Medicine Orders</h3><p>Verify Till/Paybill payments before preparation. Prescription product approval, checkout and fulfilment are temporarily on clinical safety hold until verified pharmacist review is ready. Do not take payment for prescription orders during this hold.</p></div><select id="adminHealthOrderFilter"><option value="all">All orders</option><option value="payment_pending">Payment verification</option><option value="active">Active orders</option><option value="closed">Closed orders</option></select></div>
+          <div class="card-head"><div><span>HEALTH ORDERS</span><h3>Health &amp; Medicine Orders</h3><p>Verify Till/Paybill payments before preparation. Only the named physically verified pharmacist can review prescription carts before payment. A clinical decision is required for every prescription order. Record actual dispatch, verified delivery proof, customer receipt and reconciled payments before completing Health orders. Refund and settlement actions record manual transfers only.</p></div><select id="adminHealthOrderFilter"><option value="all">All orders</option><option value="payment_pending">Payment verification</option><option value="active">Active orders</option><option value="closed">Closed orders</option></select></div>
           <div id="adminHealthOrderList" class="admin-health-order-list"><div class="loading-card">Loading Health &amp; Medicine orders…</div></div>
           <div class="form-status" id="adminHealthOrderStatus"></div>
         </section>
@@ -746,8 +746,8 @@
         </section>
 
         <section class="content-card">
-          <div class="card-head"><div><span>HEALTH PARTNER NETWORK</span><h3>Registered Health &amp; Medicine Partners</h3><p>Pharmacy, specialist regulatory documents and other verification records remain private to authorized Admin users and are reviewed through Approval Center.</p></div></div>
-          <div class="responsive-table"><table><thead><tr><th>Business / Professional</th><th>Type</th><th>Location</th><th>Status</th><th>Products</th><th>Contact</th></tr></thead><tbody id="adminHealthPartnerTable"><tr><td colspan="6">Loading Health &amp; Medicine partners…</td></tr></tbody></table></div>
+          <div class="card-head"><div><span>HEALTH PARTNER NETWORK</span><h3>Registered Health &amp; Medicine Partners</h3><p>Physically verify the responsible pharmacist, practising licence and premises/online authorization during onboarding. Record the verification and earliest expiry here; medicine publication and prescription review stay blocked without it.</p></div></div>
+          <div class="responsive-table"><table><thead><tr><th>Business / Professional</th><th>Type</th><th>Location</th><th>Status</th><th>Products</th><th>Contact</th></tr></thead><tbody id="adminHealthPartnerTable"><tr><td colspan="6">Loading Health &amp; Medicine partners…</td></tr></tbody></table></div><div class="form-status" id="adminHealthPharmacyStatus"></div>
         </section>
         <section class="content-card">
           <div class="card-head"><div><span>HEALTH PRODUCT CATALOGUE</span><h3>Health &amp; Medicine Products</h3><p>Products are kept separate from ordinary Seller catalogue records. Verify the product category and regulatory evidence before approval. Return incorrectly classified approved listings for safety re-review; past order records are preserved.</p></div><select id="adminHealthProductFilter"><option value="all">All product statuses</option><option value="pending">Pending</option><option value="under_review">Under Review</option><option value="changes_requested">Changes Requested</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></div>
@@ -2006,7 +2006,7 @@
   <script src="market-day.js?v=market-day-v1" defer></script>
   <script src="advert-event-actions.js?v=auth-init-20261223" defer></script>
   <script src="cyber.js?v=admin-navigation-20261223" defer></script>
-  <script src="health.js?v=health-safety-phase1-20261223" defer></script>
+  <script src="health.js?v=health-review-phase2-20261223" defer></script>
   <script src="health-specialist.js?v=health-runtime-guards-20261017" defer></script>
   <script src="unified-orders.js?v=direct-order-action-20261104" defer></script>
 <script src="flash-sales.js?v=flash-sale-v1" defer></script>

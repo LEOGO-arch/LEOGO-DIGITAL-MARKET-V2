@@ -2048,25 +2048,68 @@
   const checkoutExternalAmountDueNumber = () => Number(checkoutShell?.dataset.checkoutExternalAmountDue || checkoutGrandTotalNumber());
   const healthCartRequiresPrescription = () =>
     testCart.some((item) => cartItemSource(item)==='health_medicine' && item.requiresPrescription===true);
-  const syncHealthPrescriptionPanel = () => {
-    const required = healthCartRequiresPrescription();
-    if (healthPrescriptionPanel) healthPrescriptionPanel.hidden = !required || !selectedCheckoutPayment;
-    if (healthPrescriptionFile) {
-      healthPrescriptionFile.required = required;
-      if (!required && healthPrescriptionFile.value) healthPrescriptionFile.value = '';
-    }
-    if (healthPrescriptionFileName && !required) {
-      healthPrescriptionFileName.textContent = 'PDF, JPG, PNG or WEBP · maximum 8 MB';
-    }
+  // Pharmacist review must match the exact cart and current customer before payment.
+  let rxReview=null;let rxSubmitting=false;
+  const rxItems=()=>testCart.filter(item=>cartItemSource(item)==='health_medicine').map(item=>({product_id:item.healthProductId,quantity:item.quantity}));
+  const rxKey=()=>JSON.stringify(rxItems().sort((a,b)=>String(a.product_id).localeCompare(String(b.product_id))));
+  const rxOwner=()=>window.leogoAuth?.getUser?.()?.id||null;
+  const rxMatch=()=>Boolean(rxReview&&rxOwner()&&rxReview.owner===rxOwner()&&rxReview.key===rxKey()&&new Date(rxReview.expires_at).getTime()>Date.now());
+  const rxCurrent=()=>Boolean(rxMatch()&&rxReview.status==='approved'&&rxReview.review_id&&rxReview.prescription_path);
+  const rxStatusNode=document.getElementById('healthPrescriptionReviewStatus');
+  const rxSubmit=document.getElementById('submitHealthPrescriptionReview');
+  const rxRefresh=document.getElementById('refreshHealthPrescriptionReview');
+  const syncHealthPrescriptionPanel=()=>{
+    const required=healthCartRequiresPrescription();
+    if(healthPrescriptionPanel)healthPrescriptionPanel.hidden=!required;
+    if(healthPrescriptionFile)healthPrescriptionFile.required=false;
+    if(!required){rxReview=null;if(healthPrescriptionFile)healthPrescriptionFile.value='';}
+    if(rxSubmit)rxSubmit.disabled=rxSubmitting||Boolean(required&&rxMatch()&&['pending','approved'].includes(rxReview.status));
+    if(!required&&healthPrescriptionFileName)healthPrescriptionFileName.textContent='PDF, JPG, PNG or WEBP · maximum 8 MB';
   };
-
+  const reviewMessage=message=>{if(rxStatusNode)rxStatusNode.textContent=message;};
+  const refreshRxReview=async()=>{
+    if(!healthCartRequiresPrescription()||!rxOwner())return false;
+    const key=rxKey(),owner=rxOwner();
+    const {data,error}=await window.leogoAuth.client.rpc('customer_health_prescription_review_status',{p_items:rxItems()});
+    if(key!==rxKey()||owner!==rxOwner())return false;
+    if(error){rxReview=null;reviewMessage(error.message||'Could not check review. Do not pay.');updateCheckoutReadiness();return false;}
+    rxReview={...data,key,owner};
+    reviewMessage(data.status==='approved'?'Pharmacist review approved. Continue to verified payment.':data.status==='pending'?'Waiting for pharmacist review. Do not pay yet.':data.status==='declined'?'The pharmacy could not approve this request. Contact the licensed pharmacy for clarification; no payment is required.':data.status==='expired'?'Review expired or credentials changed. Submit a new review.':'Submit your private prescription before payment.');
+    syncHealthPrescriptionPanel();updateCheckoutReadiness();return rxCurrent();
+  };
+  rxRefresh?.addEventListener('click',async()=>{
+    if(!rxOwner()){window.leogoAuth?.requireLogin?.('Sign in to review your prescription request.');return;}
+    rxRefresh.disabled=true;
+    try{await refreshRxReview();}catch(error){rxReview=null;reviewMessage(error.message||'Review could not load. Do not pay.');updateCheckoutReadiness();}
+    finally{rxRefresh.disabled=false;}
+  });
+  rxSubmit?.addEventListener('click',async()=>{
+    if(rxSubmitting)return;
+    if(!rxOwner()){window.leogoAuth?.requireLogin?.('Sign in before submitting your private prescription.');return;}
+    const file=healthPrescriptionFile?.files?.[0];
+    if(!file){reviewMessage('Select your doctor prescription first.');return;}
+    if(!['application/pdf','image/jpeg','image/png','image/webp'].includes(file.type)||file.size>8*1024*1024){reviewMessage('Choose PDF, JPG, PNG or WEBP, at most 8 MB.');return;}
+    const key=rxKey(),owner=rxOwner();rxSubmitting=true;rxSubmit.disabled=true;
+    try{
+      await refreshRxReview();
+      if(rxMatch()&&['approved','pending'].includes(rxReview.status))return;
+      if(key!==rxKey()||owner!==rxOwner())throw new Error('Your account or cart changed. Retry.');
+      const ext=(file.name.split('.').pop()||'file').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,8)||'file';
+      const unique=globalThis.crypto?.randomUUID?.()||Math.random().toString(36).slice(2);
+      const path=owner+'/prescription-'+Date.now()+'-'+unique+'.'+ext;
+      reviewMessage('Uploading prescription securely…');
+      const {error:uploadError}=await window.leogoAuth.client.storage.from('health-prescriptions').upload(path,file,{contentType:file.type,upsert:false});
+      if(uploadError)throw uploadError;
+      if(key!==rxKey()||owner!==rxOwner())throw new Error('Your cart or account changed; submit a fresh request.');
+      const {error}=await window.leogoAuth.client.rpc('customer_submit_health_prescription_review',{p_items:rxItems(),p_prescription_path:path});
+      if(error)throw error;
+      healthPrescriptionFile.value='';await refreshRxReview();
+    }catch(error){reviewMessage(error.message||'Review could not be submitted. Do not pay.');}
+    finally{rxSubmitting=false;syncHealthPrescriptionPanel();}
+  });
   healthPrescriptionFile?.addEventListener('change',()=>{
     const file=healthPrescriptionFile.files?.[0]||null;
-    if(healthPrescriptionFileName){
-      healthPrescriptionFileName.textContent=file
-        ? file.name+' · '+Math.max(1,Math.round(file.size/1024)).toLocaleString('en-KE')+' KB'
-        : 'PDF, JPG, PNG or WEBP · maximum 8 MB';
-    }
+    if(healthPrescriptionFileName)healthPrescriptionFileName.textContent=file?file.name+' · '+Math.max(1,Math.round(file.size/1024))+' KB':'PDF, JPG, PNG or WEBP · maximum 8 MB';
   });
 
   const loadCheckoutRewardPoints = async () => {
@@ -2354,7 +2397,8 @@
     }
     const detailsComplete = requiredFields.every((field) => field && field.value.trim() !== '') && validShippingPhone;
     const cartReady = typeof testCart !== 'undefined' && testCart.length > 0;
-    const healthPrescriptionHold=cartReady&&healthCartRequiresPrescription();
+    const healthPrescriptionHold=cartReady&&healthCartRequiresPrescription()&&!rxCurrent();
+    if(cartReady&&healthCartRequiresPrescription())syncHealthPrescriptionPanel();
     const ready = detailsComplete && cartReady && !healthPrescriptionHold;
     if (continueToPayment) {
       continueToPayment.disabled = !ready;
@@ -2363,7 +2407,7 @@
     }
     if (checkoutReadinessMessage) {
       checkoutReadinessMessage.classList.toggle('is-ready', ready);
-      checkoutReadinessMessage.textContent = healthPrescriptionHold ? 'Prescription checkout is temporarily paused; do not pay. Remove the prescription item from your cart to continue.' : ready
+      checkoutReadinessMessage.textContent = healthPrescriptionHold ? 'Submit your prescription and wait for pharmacist approval before payment. Refresh the review status here.' : ready
         ? '✓ All required details are complete. Continue to payment.'
         : cartReady
           ? isPickup
@@ -2387,12 +2431,22 @@
     syncSelectedPaymentPresentation();
     return codOrderFirstReady;
   };
+  const checkHealthDeliveryScope=async(statusNode)=>{
+    if(!cartHasSource('health_medicine'))return true;
+    if(!window.leogoAuth?.isAuthenticated?.()){window.leogoAuth?.requireLogin?.('Sign in before verifying Health delivery.');return false;}
+    try{
+      const pickup=checkoutDeliveryZone?.value==='pickup'?selectedPickupStation():null;
+      const {data,error}=await window.leogoAuth.client.rpc('customer_health_checkout_scope',{p_items:rxItems(),p_zone:checkoutDeliveryZone?.value,p_county:checkoutCounty?.value||null,p_sub_county:checkoutSubCounty?.value||null,p_pickup_station:pickup?.id||null});
+      if(error||!data?.ok){if(statusNode)statusNode.textContent=error?.message||'Health delivery is not verified. Do not pay.';return false;}return true;
+    }catch(error){if(statusNode)statusNode.textContent='Health delivery could not be verified. Do not pay. Retry or contact LEOGO.';return false;}
+  };
   continueToPayment?.addEventListener('click', async () => {
-    if(healthCartRequiresPrescription()){if(checkoutReadinessMessage)checkoutReadinessMessage.textContent='Prescription checkout is temporarily paused; do not pay.';return;}
+    if(healthCartRequiresPrescription()&&!await refreshRxReview().catch(()=>false)){if(checkoutReadinessMessage)checkoutReadinessMessage.textContent='A current approved pharmacist review is required before payment. Do not pay yet.';return;}
     if (!testCart.length) {
       openCustomerShell('cart');
       return;
     }
+    if(!await checkHealthDeliveryScope(checkoutReadinessMessage))return;
     if(testCart.every(item=>cartItemSource(item)==='seller')){
       if(!window.leogoAuth?.isAuthenticated?.()){
         window.leogoAuth?.requireLogin?.('Sign in to get your verified delivery quote and continue to payment. Your cart is saved on this browser.');
@@ -2453,7 +2507,8 @@
   });
 
   makeCheckoutOrder?.addEventListener('click', async () => {
-    if(healthCartRequiresPrescription()){if(paymentStepStatus)paymentStepStatus.textContent='Prescription checkout is temporarily paused; do not pay. Contact Customer Care if you already made a payment.';return;}
+    if(!await checkHealthDeliveryScope(paymentStepStatus))return;
+    if(healthCartRequiresPrescription()&&!await refreshRxReview().catch(()=>false)){if(paymentStepStatus)paymentStepStatus.textContent='Prescription review changed or expired. Do not pay. Contact Customer Care if you already paid.';return;}
     if(testCart.length&&testCart.every(item=>cartItemSource(item)==='seller')){
       const oldTotal=Number(promotionQuoteValue?.grand_total_kes);
       const quote=await refreshMarketplacePromotionQuote(true);
@@ -2531,25 +2586,7 @@
     }
 
     const prescriptionRequired=healthCheckout&&healthCartRequiresPrescription();
-    const prescriptionFile=prescriptionRequired?(healthPrescriptionFile?.files?.[0]||null):null;
-    if(prescriptionRequired){
-      if(!prescriptionFile){
-        paymentStepStatus.textContent='Upload the doctor prescription for the prescription-only medicine before placing this order.';
-        healthPrescriptionFile?.focus();
-        return;
-      }
-      const allowedPrescriptionTypes=['application/pdf','image/jpeg','image/png','image/webp'];
-      if(!allowedPrescriptionTypes.includes(prescriptionFile.type)){
-        paymentStepStatus.textContent='Doctor prescription must be a PDF, JPG, PNG or WEBP file.';
-        healthPrescriptionFile?.focus();
-        return;
-      }
-      if(prescriptionFile.size>8*1024*1024){
-        paymentStepStatus.textContent='Doctor prescription must be 8 MB or smaller.';
-        healthPrescriptionFile?.focus();
-        return;
-      }
-    }
+    if(prescriptionRequired&&!rxCurrent()){paymentStepStatus.textContent='Current pharmacist approval is required. Do not pay.';return;}
 
     const button = makeCheckoutOrder;
     const original = button.textContent;
@@ -2562,27 +2599,10 @@
         ? 'Applying your Shopping Voucher and creating the order…'
         : 'Creating your order and sending it to the Seller…';
 
-    let uploadedPrescriptionPath='';
+    const uploadedPrescriptionPath=prescriptionRequired?rxReview.prescription_path:'';
+    const approvedRxReviewId=prescriptionRequired?rxReview.review_id:null;
     try {
       const pickupStation = checkoutDeliveryZone?.value === 'pickup' ? selectedPickupStation() : null;
-
-      if(prescriptionRequired&&prescriptionFile){
-        const client=window.leogoAuth?.client;
-        let user=window.leogoAuth?.getUser?.()||null;
-        if(!user){
-          const userResult=await client.auth.getUser();
-          user=userResult.data?.user||null;
-        }
-        if(!user)throw new Error('Sign in again before uploading the doctor prescription.');
-        const ext=(prescriptionFile.name.split('.').pop()||'file').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,8)||'file';
-        const unique=globalThis.crypto?.randomUUID?.()||Math.random().toString(36).slice(2);
-        uploadedPrescriptionPath=user.id+'/prescription-'+Date.now()+'-'+unique+'.'+ext;
-        paymentStepStatus.textContent='Uploading doctor prescription securely…';
-        const {error:prescriptionUploadError}=await client.storage
-          .from('health-prescriptions')
-          .upload(uploadedPrescriptionPath,prescriptionFile,{contentType:prescriptionFile.type,upsert:false});
-        if(prescriptionUploadError)throw prescriptionUploadError;
-      }
 
       const commonOrderArgs={
         p_receiver_name: document.getElementById('checkoutReceiverName')?.value.trim(),
@@ -2622,7 +2642,7 @@
             p_items:testCart.map((item,index)=>({
               product_id:item.healthProductId,
               quantity:item.quantity,
-              ...(index===0&&uploadedPrescriptionPath?{prescription_path:uploadedPrescriptionPath}:{})
+              ...(index===0&&uploadedPrescriptionPath?{prescription_path:uploadedPrescriptionPath,prescription_review_id:approvedRxReviewId}:{})
             }))
           })
         : await window.leogoAuth.client.rpc('customer_create_marketplace_order_v2',{
@@ -2687,11 +2707,6 @@
       window.dispatchEvent(new CustomEvent('leogo:walletrefresh'));
       orderCreatedPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (error) {
-      if(uploadedPrescriptionPath){
-        try{
-          await window.leogoAuth?.client?.storage.from('health-prescriptions').remove([uploadedPrescriptionPath]);
-        }catch(_cleanupError){}
-      }
       paymentStepStatus.textContent = error?.message || 'Order could not be created. Please try again.';
       await loadCheckoutRewardPoints().catch(()=>{});
     } finally {
@@ -2963,7 +2978,6 @@
 
   window.leogoAddHealthOtcToCart=(product)=>{
     if(!product||!product.id)return {ok:false,message:'Health product is unavailable.'};
-    if(product.requires_prescription)return {ok:false,message:'Prescription checkout is temporarily paused until verified pharmacist review is ready.'};
     if(product.order_mode!=='cart'||product.cart_eligible===false){
       return {ok:false,message:'This Health & Medicine item is not available for cart checkout.'};
     }
@@ -3597,12 +3611,12 @@
 
   const renderHealthMarketplaceCard = (product) => {
     const imageUrl=healthMarketplaceMediaUrl(product.image_path);
-    const canAdd=Boolean(!product.requires_prescription && product.cart_eligible && product.availability_status==='available' && Number(product.quantity_available||0)>0);
+    const canAdd=Boolean(product.cart_eligible && product.availability_status==='available' && Number(product.quantity_available||0)>0);
     const classification=product.product_kind==='pharmaceutical'
       ? healthClassificationLabel(product.medicine_classification)
       : healthProductKindLabel(product.product_kind);
     const location=[product.town,product.county].filter(Boolean).join(', ') || 'Kenya';
-    const action=product.requires_prescription?'<button type="button" class="live-product-cart-start" disabled>Prescription checkout paused</button>':canAdd
+    const action=canAdd
       ? '<button type="button" class="live-product-cart-start health-market-cart" data-health-market-add="'+receiptEscape(product.id)+'">Add to Cart</button>'
       : product.cart_eligible
         ? '<button type="button" class="live-product-cart-start" disabled>Out of Stock</button>'
@@ -3631,7 +3645,7 @@
           '<div class="live-product-detail-section"><div class="live-product-detail-label">Health classification</div><p class="live-product-description">'+receiptEscape(classification)+'</p></div>'+
           (product.description?'<div class="live-product-detail-section"><div class="live-product-detail-label">Description</div><p class="live-product-description">'+receiptEscape(product.description)+'</p></div>':'')+
           '<div class="live-product-detail-section"><div class="live-product-detail-label">Location</div><p class="live-product-description">📍 '+receiptEscape(location)+'</p></div>'+
-          (product.requires_prescription?'<div class="health-marketplace-safety-note">Prescription checkout is temporarily paused pending verified pharmacist review.</div>':'')+
+          (product.requires_prescription?'<div class="health-marketplace-safety-note">Prescription review by a verified pharmacist is required before payment.</div>':'')+
         '</div>'+
       '</div>'+
     '</article>';
@@ -5035,7 +5049,11 @@
           : feeStatus==='verified'
             ? '<div class="cod-fee-activity-status">✓ COD service and delivery fees verified — dispatch permitted when Seller is ready.</div>'
             : '';
-      const actionButtons=
+      const healthOrder=order.order_source==='health_medicine';
+      const canConfirmHealth=healthOrder&&order.order_status==='handed_to_leogo'&&order.health_dispatch_state==='proof_recorded'&&['verified_paid','cod_paid'].includes(order.payment_status);
+      const canCancelHealth=healthOrder&&['placed','accepted','preparing','ready_for_handover'].includes(order.order_status)&&!order.health_cancel_requested_at&&order.health_dispatch_state==='not_dispatched';
+      const healthDetails=healthOrder?'<div class="cod-fee-activity-status">Health delivery: '+receiptEscape(String(order.health_dispatch_state||'not_dispatched').replaceAll('_',' '))+(order.health_tracking_reference?' · Tracking '+receiptEscape(order.health_tracking_reference):'')+(order.health_cancel_requested_at?' · Cancellation requested':'')+(order.health_refund_status==='pending'?' · Refund pending reconciliation: '+money(order.health_refund_due_kes):order.health_refund_status==='recorded'?' · Refund recorded by Admin':'')+'</div><p data-health-customer-feedback role="status"></p>':'';
+      const actionButtons=(canConfirmHealth?'<button type="button" data-health-confirm-receipt="'+receiptEscape(order.id)+'">Confirm Health Order Received</button>':'')+(canCancelHealth?'<button type="button" class="secondary" data-health-cancel-request="'+receiptEscape(order.id)+'">Request Cancellation</button>':'')+
         '<button type="button" class="customer-order-update-toggle" data-toggle-order-updates="'+receiptEscape(order.id)+'" aria-expanded="false">View Order Updates <span>⌄</span></button>'+
         (completed&&order.order_source!=='health_medicine'?'<button type="button" data-review-order="'+receiptEscape(order.id)+'">'+(orderHasProductReviews(order)?'Product Reviews':'Review Products')+'</button>'+
           '<button type="button" class="secondary" data-aftersales-order="'+receiptEscape(order.id)+'">'+(order.aftersales_case?'Aftersales · '+receiptEscape(customerAftersalesStatusText(order.aftersales_case.status)):'Apply for Aftersales')+'</button>':'');
@@ -5043,7 +5061,7 @@
       return '<article class="customer-order-card customer-order-card-compact" data-customer-order-id="'+receiptEscape(order.id)+'">'+
         '<header><div><strong>'+receiptEscape(order.order_reference)+'</strong><small>'+customerOrderFormatDate(order.created_at)+'</small></div><div><b>'+receiptEscape(customerOrderStatusText(order.order_status))+'</b><small>'+receiptEscape(customerPaymentText(order.payment_status))+'</small></div></header>'+
         '<div class="customer-order-compact-body"><div><small>ITEM</small><strong>'+itemSummary+'</strong></div><div><small>TOTAL</small><strong>'+money(order.grand_total_kes)+'</strong>'+(Number(order.reward_points_redeemed_kes||0)>0?'<span>'+money(order.reward_points_redeemed_kes)+' points · '+money(order.external_amount_due_kes)+' other payment</span>':'')+'</div></div>'+
-        '<div class="customer-order-compact-actions">'+actionButtons+'</div>'+
+        '<div class="customer-order-compact-actions">'+actionButtons+'</div>'+healthDetails+
         '<div class="customer-order-expanded" data-order-expanded hidden>'+
           '<div class="customer-order-expanded-head"><span>ORDER DETAILS & UPDATES</span><small>'+customerOrderHistory(order).length+' updates</small></div>'+
           '<ul>'+items+'</ul>'+feeForm+customerPointsOrderSummaryHtml(order)+'<div class="customer-order-sellers">'+sellers+'</div>'+rider+
@@ -5193,7 +5211,16 @@
     loadAftersalesItems(orderId);
   };
 
-  customerShellModal?.addEventListener('click',(event)=>{
+  customerShellModal?.addEventListener('click',async(event)=>{
+    const healthAction=event.target.closest?.('[data-health-confirm-receipt],[data-health-cancel-request]');
+    if(healthAction){
+      const confirmed=Boolean(healthAction.dataset.healthConfirmReceipt),id=healthAction.dataset.healthConfirmReceipt||healthAction.dataset.healthCancelRequest;
+      if(!window.confirm(confirmed?'Confirm that you personally received this Health order after verified delivery.':'Request cancellation before handover? Admin must reconcile any payment before closing the order.'))return;
+      healthAction.disabled=true;const feedback=healthAction.closest('[data-customer-order-id]')?.querySelector('[data-health-customer-feedback]');
+      try{const {error}=await window.leogoAuth.client.rpc(confirmed?'customer_confirm_health_delivery':'customer_request_health_cancellation',{p_order_id:id});if(error)throw error;if(feedback)feedback.textContent=confirmed?'Receipt confirmed.':'Cancellation requested.';await loadCustomerMarketplaceOrders();}
+      catch(error){if(feedback)feedback.textContent=error.message||'Health order action failed.';}
+      finally{healthAction.disabled=false;}return;
+    }
     const toggleButton=event.target.closest?.('[data-toggle-order-updates]');
     if(toggleButton){
       const card=toggleButton.closest('[data-customer-order-id]');
@@ -5203,7 +5230,7 @@
       expanded.hidden=!willOpen;
       toggleButton.setAttribute('aria-expanded',String(willOpen));
       toggleButton.innerHTML=willOpen?'Hide Order Updates <span>⌃</span>':'View Order Updates <span>⌄</span>';
-      if(willOpen){
+      if(willOpen&&customerMarketplaceOrders.find(row=>row.id===card.dataset.customerOrderId)?.order_source!=='health_medicine'){
         let routeDetail=expanded.querySelector('[data-order-route-pricing]');
         if(!routeDetail){routeDetail=document.createElement('p');routeDetail.dataset.orderRoutePricing='';expanded.prepend(routeDetail);}
         void window.leogoRouteDelivery?.orderSummary(routeDetail,card.dataset.customerOrderId);
