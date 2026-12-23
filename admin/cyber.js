@@ -1,15 +1,15 @@
 
 (() => {
 'use strict';
-const PROJECT_URL='https://dzdciuqkqixwutvtfotj.supabase.co';
-const PUBLISHABLE_KEY='sb_publishable_ZErMMEhxPlldeMNGbyEVFA_SdGUmQjF';
-const STAFF_AUTH_STORAGE_KEY=window.leogoStaffAuthStorageKey||'leogo-staff-auth-v2';
-// Reuse the authenticated Admin client. Never create a second default-session client here,
-// otherwise Customer/Partner auth from another tab can replace the Admin identity.
-const client=window.leogoAdminDb||window.supabase?.createClient(PROJECT_URL,PUBLISHABLE_KEY,{
-  auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,storageKey:STAFF_AUTH_STORAGE_KEY}
-});
-if(!client)return;
+// Use only the already authenticated and verified Admin client.
+const client=window.leogoAdminDb,gate=window.leogoProtectedAdmin,permissions=['approvals.read'];
+if(!client||!gate)return;
+const permitted=()=>{
+  const access=window.leogoAdminAccess?.();
+  return Boolean(access?.active&&access.userId&&(access.superAdmin||
+    (Array.isArray(access.permissions)&&access.permissions.includes('approvals.read'))));
+};
+let loadSequence=0;
 const $=(s,r=document)=>r.querySelector(s);
 const $$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=(v)=>String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -22,7 +22,7 @@ const ensureUI=()=>{
   if(nav&&!$('#openCyberAdmin')){
     const providerButton=nav.querySelector('[data-admin-view="providers"]');
     const button=document.createElement('button');
-    button.id='openCyberAdmin';button.type='button';
+    button.id='openCyberAdmin';button.type='button';button.dataset.adminView='cyber';button.hidden=true;
     button.innerHTML='<i>🖥️</i><span>Cyber Services</span><em id="sidebarCyberCount">0</em>';
     providerButton?.insertAdjacentElement('afterend',button);
   }
@@ -216,6 +216,8 @@ const reviewPayment=async(button)=>{
 };
 
 const loadAll=async()=>{
+  const token=gate.capture(permissions);if(!token||!permitted())return;
+  const sequence=++loadSequence;
   const results=await Promise.all([
     client.rpc('admin_list_cyber_providers'),
     client.rpc('admin_list_cyber_services'),
@@ -225,6 +227,7 @@ const loadAll=async()=>{
     client.rpc('admin_list_cyber_flash_sale_requests'),
     client.rpc('admin_get_delivery_rate_settings')
   ]);
+  if(sequence!==loadSequence||!gate.current(token,permissions)||!permitted())return;
   const firstError=results.find(r=>r.error)?.error;
   if(firstError)throw firstError;
   providers=results[0].data||[];services=results[1].data||[];products=results[2].data||[];orders=results[3].data||[];
@@ -238,37 +241,15 @@ const loadAll=async()=>{
   render();
 };
 
-const openCyberAdmin=async()=>{
-  const {data:{session}}=await client.auth.getSession();
-  if(!session)return;
-  const {data:admin,error}=await client.from('admin_users').select('role,status,permissions').eq('user_id',session.user.id).maybeSingle();
-  if(error||!admin||admin.status!=='active')return;
-  const allowed=admin.role==='super_admin'||(Array.isArray(admin.permissions)&&admin.permissions.includes('approvals.read'));
-  if(!allowed)return;
-
-  $$('.admin-panel').forEach(p=>p.classList.remove('active'));
-  $$('.admin-nav button').forEach(b=>b.classList.remove('active'));
-  $('#cyberAdminPanel').classList.add('active');
-  $('#openCyberAdmin').classList.add('active');
-  if($('#adminPageTitle'))$('#adminPageTitle').textContent='Cyber Services';
-  if($('#adminBreadcrumb'))$('#adminBreadcrumb').textContent='CONTROL CENTER';
-  $('#adminSidebar')?.classList.remove('open');
-  $('#sidebarScrim')?.classList.remove('open');
-  try{await loadAll();}catch(e){const g=$('#adminGlobalStatus');if(g){g.textContent='Cyber module could not load: '+e.message;g.className='global-status error';}}
-  window.scrollTo({top:0,behavior:'smooth'});
-};
-
+// The shared Admin navigation owns Cyber selection, title, route persistence and scroll.
 ensureUI();
-$('#openCyberAdmin')?.addEventListener('click',openCyberAdmin);
+window.leogoRefreshCyberAdmin=loadAll;
 $('#refreshCyberAdmin')?.addEventListener('click',()=>loadAll().catch(e=>alert(e.message)));
 document.addEventListener('leogo:delivery-rates-updated',()=>loadAll().catch(()=>{}));
-$$('.admin-nav [data-admin-view]').forEach(b=>b.addEventListener('click',()=>$('#openCyberAdmin')?.classList.remove('active')));
-
-client.auth.getSession().then(async({data})=>{
-  if(!data.session)return;
-  const {data:admin}=await client.from('admin_users').select('role,status,permissions').eq('user_id',data.session.user.id).maybeSingle();
-  const allowed=admin&&admin.status==='active'&&(admin.role==='super_admin'||admin.permissions?.includes('approvals.read'));
-  if($('#openCyberAdmin'))$('#openCyberAdmin').hidden=!allowed;
-  if(allowed)loadAll().catch(()=>{});
+document.addEventListener('leogo:admin-access-change',()=>{
+  if(permitted())return;
+  loadSequence++;
+  providers=[];services=[];products=[];orders=[];profileChanges=[];flashSales=[];
+  render();
 });
 })();
