@@ -2,8 +2,9 @@
 (() => {
  'use strict';
  const db=window.leogoAdminDb;
+ const gate=window.leogoProtectedAdmin, permissions=['settings.manage'];
  const $=s=>document.querySelector(s);
- if(!db||!$('#advertEventFields'))return;
+ if(!db||!gate||!$('#advertEventFields'))return;
  const state={configs:new Map(),entries:[],fields:[]};
  const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const defaults=()=>({allow_ticket:false,ticket_price_kes:0,ticket_capacity:null,allow_register:false,allow_join:false,registration_capacity:null,form_fields:[]});
@@ -71,14 +72,18 @@
   };
  };
  async function loadConfigs(){
+  const token=gate.capture(permissions);if(!token)return;
   const {data,error}=await db.rpc('admin_list_advert_event_actions');
+  if(!gate.current(token,permissions))return;
   if(error){console.warn('Event settings unavailable:',error.message);return;}
   state.configs=new Map((Array.isArray(data)?data:[]).map(x=>[x.advertisement_id,x]));
  }
  async function refreshEntries(){
+  const token=gate.capture(permissions);if(!token)return;
   const host=$('#advertEventEntriesList');if(!host)return;
   host.textContent='Loading entries…';
   const {data,error}=await db.rpc('admin_list_advert_event_entries');
+  if(!gate.current(token,permissions))return;
   if(error){host.textContent='Unable to load ticket and registration entries: '+error.message;return;}
   state.entries=Array.isArray(data)?data:[];
   if(!state.entries.length){host.textContent='No event ticket or registration submissions yet.';return;}
@@ -138,5 +143,6 @@
  $('#advertEventAddField')?.addEventListener('click',()=>addField());
  $('#advertEventRefreshEntries')?.addEventListener('click',refreshEntries);
  window.leogoAdvertEventEditor={reset,edit,getConfig,loadConfigs,refreshEntries};
- document.addEventListener('DOMContentLoaded',async()=>{await loadConfigs();refreshEntries();});
+ // The core Admin advertisement loader loads configs after verified access.
+ gate.watch(permissions,refreshEntries,()=>{state.configs.clear();state.entries=[];$('#advertEventEntriesList')?.replaceChildren();});
 })();
