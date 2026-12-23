@@ -11,14 +11,15 @@
  const action=async(id,name,payload={})=>{
   const {error}=await db.rpc('rent_admin_action',{p_application:id,p_action:name,p_payload:payload});
   note.textContent=error?'Action failed: '+error.message:'Action recorded. Verify external evidence and audit trail.';
-  if(!error)await load();
+  if(!error)await load({preserveConfirmation:true});
  };
- const load=async()=>{
+ const load=async({preserveConfirmation=false}={})=>{
   const token=gate?.capture(permissions);if(!token)return;
+  if(!preserveConfirmation)note.textContent='Loading rent workflow…';
   const {data:apps,error}=await db.from('rent_installment_applications').select('id,full_name,estate,status,landlord_name,landlord_account,verified_account_snapshot,landlord_verified_at,customer_accepted_at,plan_starts_on,monthly_rent,deposit_amount,payment_frequency').order('created_at',{ascending:false}).limit(80);
   if(!gate.current(token,permissions))return;
   if(error){note.textContent='Workflow unavailable: '+error.message;return;}
-  const ids=apps.map(a=>a.id);if(!ids.length){box.textContent='No applications yet.';return;}
+  const ids=apps.map(a=>a.id);if(!ids.length){box.textContent='No applications yet.';if(!preserveConfirmation)note.textContent='Rent workflow up to date.';return;}
   const [requests,claims,settlements,advances,verified]=await Promise.all([
    db.from('rent_change_requests').select('id,application_id,status,reason,proposed_county,proposed_sub_county,proposed_estate,proposed_map_pin,proposed_landlord_name,proposed_landlord_account').in('application_id',ids).eq('status','pending'),
    db.from('rent_payment_claims').select('id,application_id,amount,provider,transaction_reference,paid_on,status').in('application_id',ids).eq('status','submitted'),
@@ -52,6 +53,7 @@
     ${['submitted','under_review','needs_information','verified'].includes(a.status)?'<button data-action="reject">Reject application</button>':''}
     ${['active','verified'].includes(a.status)?'<button data-action="suspend">Suspend plan</button>':''}</details>`;
   }).join('');
+  if(!preserveConfirmation)note.textContent='Rent workflow up to date.';
  };
  box.addEventListener('submit',async e=>{
   const form=e.target.closest('form[data-action]');if(!form)return;e.preventDefault();
@@ -61,7 +63,7 @@
   if(name==='simulate_advance'){
    const {error}=await db.rpc('rent_admin_simulate_advance',{p_application:id,p_amount:Number(values.amount),p_note:values.note});
    note.textContent=error?'Simulation failed: '+error.message:'Staging-only simulation recorded; no money has been transferred.';
-   if(!error)await load();
+   if(!error)await load({preserveConfirmation:true});
   }else await action(id,name,values);
  });
  box.addEventListener('click',async e=>{
@@ -70,7 +72,7 @@
   if(!confirm(`Confirm ${name.replaceAll('_',' ')}? For payment verification and settlement, evidence MUST already be checked with the PSP/bank.`))return;
   await action(id,name,{request_id:btn.dataset.request,claim_id:btn.dataset.claim});
  });
- document.getElementById('rentAdminRefresh')?.addEventListener('click',load);
- document.querySelector('[data-admin-view="wallet"]')?.addEventListener('click',load);
+ document.getElementById('rentAdminRefresh')?.addEventListener('click',()=>load());
+ document.querySelector('[data-admin-view="wallet"]')?.addEventListener('click',()=>load());
  gate?.watch(permissions,load,()=>{note.textContent='Waiting for verified Admin access…';box.replaceChildren();});
 })();

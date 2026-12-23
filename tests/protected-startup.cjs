@@ -43,6 +43,20 @@ const events=()=>{const handlers=new Map();return {addEventListener(n,f){(handle
   assert.deepEqual(calls,['seller_sorting_center_options','seller_list_sorting_parcels']);
   partnerUser=null;partnerWindow.emit('leogo:seller-orders-rendered');await tick();
   assert.equal(calls.length,2);
+  // Rent workflow must replace the waiting status after a verified, empty read.
+  let rentLoad,rentClear,rentAllowed=false,rentReads=0,rentResult={data:[],error:null};
+  const rentNote={textContent:'',setAttribute(){}};
+  const rentBox={textContent:'',before(){},addEventListener(){},replaceChildren(){this.textContent=''}};
+  const rentDoc={getElementById:id=>id==='adminRentPolePole'?{append(){}}:null,querySelector(){return null},createElement:tag=>tag==='p'?rentNote:rentBox};
+  const rentDb={from(){rentReads++;return {select(){return this},order(){return this},limit(){return Promise.resolve(rentResult)}}}};
+  const rentGate={capture:()=>rentAllowed?{userId:'admin',epoch:1}:null,current:()=>rentAllowed,watch(_permissions,load,clear){rentLoad=load;rentClear=clear;clear()}};
+  vm.runInNewContext(read('admin/rent-pole-pole-workflow.js'),{window:{leogoAdminDb:rentDb,leogoProtectedAdmin:rentGate},document:rentDoc,location:{hostname:'production'},console});
+  assert.match(rentNote.textContent,/Waiting for verified Admin access/);
+  await rentLoad();assert.equal(rentReads,0);
+  rentAllowed=true;await rentLoad();assert.equal(rentNote.textContent,'Rent workflow up to date.');assert.equal(rentBox.textContent,'No applications yet.');
+  rentNote.textContent='Action recorded.';await rentLoad({preserveConfirmation:true});assert.equal(rentNote.textContent,'Action recorded.');
+  rentResult={data:null,error:{message:'Temporary failure'}};await rentLoad();assert.match(rentNote.textContent,/Workflow unavailable/);
+  rentAllowed=false;rentClear();assert.match(rentNote.textContent,/Waiting for verified Admin access/);
   const admin=read('admin/index.html');
   const modules=['wallet-partner-settlement','advertisements','advert-event-actions','rent-pole-pole','rent-pole-pole-workflow'];
   for(const name of modules){
