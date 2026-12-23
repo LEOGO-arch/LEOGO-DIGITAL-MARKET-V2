@@ -372,7 +372,7 @@
         (next&&canProgress&&!handoverBlocked&&!clinicalHold?'<div class="product-actions"><button type="button" data-health-order-status="'+escapeHtml(next[0])+'" data-health-order-id="'+escapeHtml(row.id)+'">'+escapeHtml(next[1])+'</button></div>':'')+
       '</article>';
     }).join('');
-    $('[data-health-prescription]',target).forEach((button)=>button.addEventListener('click',async()=>{
+    $$('[data-health-prescription]',target).forEach((button)=>button.addEventListener('click',async()=>{
       const path=button.dataset.healthPrescription;
       if(!path)return;
       const original=button.textContent;
@@ -390,7 +390,7 @@
         button.textContent=original;
       }
     }));
-    $('[data-health-order-status]',target).forEach((button)=>button.addEventListener('click',async()=>{
+    $$('[data-health-order-status]',target).forEach((button)=>button.addEventListener('click',async()=>{
       const id=button.dataset.healthOrderId,statusValue=button.dataset.healthOrderStatus;
       const original=button.textContent;button.disabled=true;button.textContent='Saving…';
       try{

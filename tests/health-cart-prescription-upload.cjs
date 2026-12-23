@@ -24,7 +24,7 @@ assert.match(app,/requiresPrescription:Boolean\(product\.requires_prescription\)
 assert.match(app,/8\*1024\*1024/,'client must enforce 8 MB prescription limit');
 
 assert.match(health,/data-health-add-cart/,'approved Health products must expose Add to Cart');
-assert.match(health,/Upload prescription at checkout/,'prescription products must be clearly labelled');
+assert.match(health,/Prescription checkout temporarily paused/,'prescription products must clearly show the temporary clinical safety hold');
 
 assert.match(partnerHealth,/View Doctor Prescription/,'fulfilling Health Partner must be able to view prescription');
 assert.match(partnerHealth,/createSignedUrl\(path,300\)/,'prescription must use short-lived signed URL');
