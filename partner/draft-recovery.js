@@ -84,7 +84,8 @@
    form.dataset.draftRecoveryInstalled='true';
    const actions=document.createElement('div');actions.className='partner-draft-actions';
    actions.innerHTML='<button type="button" class="secondary" data-draft-save>Save Draft</button><button type="button" class="secondary" data-draft-restore>Restore Draft</button><button type="button" class="secondary" data-draft-discard>Discard Draft</button><small data-draft-info role="status" aria-live="polite">Drafts are stored on this device, not submitted to LEOGO. Uploaded files cannot be saved.</small>';
-   form.append(actions);
+   const mount=id==='sellerProductForm'?form.querySelector('#sellerProductDraftTools'):null;
+   (mount||form).append(actions);
    form.addEventListener('input',event=>{
     if(event.target?.type==='file'||restoring)return;
     clearTimeout(pending.get(id));pending.set(id,setTimeout(()=>save(form),500));

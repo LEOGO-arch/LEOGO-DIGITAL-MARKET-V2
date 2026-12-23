@@ -22,6 +22,81 @@ async function mock(page){
  window.leogoPartnerClient=db;window.leogoAuth={client:db};window.leogoAdminDb=db;
  },{counties,subs});
 }
+
+// Render the actual seller form and actual CSS, with only authenticated API calls mocked.
+// No production account, product, file or server state is used.
+async function sellerProductLayout(browser,viewport){
+ const page=await browser.newPage({viewport});
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const read=p=>fs.readFileSync(path.join(root,p),'utf8');
+ const html=read('partner/index.html'),start=html.indexOf('<form id="sellerProductForm"'),end=html.indexOf('</form>',start)+7;
+ assert.ok(start>=0&&end>start);
+ const form=html.slice(start,end).replace('class="panel product-form" hidden','class="panel product-form"');
+ await page.route('https://seller-layout.test/**',async route=>{
+   if(route.request().url().endsWith('shipping-moq.css?v=seller-zone-minimum-1'))return route.fulfill({contentType:'text/css',body:read('css/shipping-moq.css')});
+   return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+read('partner/partner.css')+'</style><style>'+read('css/shipping-moq.css')+'</style></head><body><main style="max-width:1100px;margin:0 auto;padding:12px"><div hidden><select id="sellerCounty"><option selected value="030">Nairobi</option></select><select id="sellerSubCounty"><option selected value="03001">Westlands</option></select></div><div class="seller-content">'+form+'</div></main></body></html>'});
+ });
+ await page.goto('https://seller-layout.test/form');
+ await mock(page);
+ await page.evaluate(()=>{window.supabase={createClient:()=>window.leogoPartnerClient};});
+ await page.addScriptTag({path:path.join(root,'partner/draft-recovery.js')});
+ await page.addScriptTag({path:path.join(root,'partner/shipping-moq.js')});
+ await page.addScriptTag({path:path.join(root,'js/route-delivery.js')});
+ await page.waitForFunction(()=>document.querySelector('#routePackage_county_code')?.options.length===3);
+ const sections=await page.locator('#sellerProductForm .seller-product-step').evaluateAll(nodes=>nodes.map(node=>node.id));
+ assert.deepEqual(sections,['sellerProductBasics','sellerProductPricing','sellerProductPhotos','sellerProductDispatch','sellerProductSelling','sellerProductPublish']);
+ for(const [field,group] of Object.entries({productName:'sellerProductBasics',productCategory:'sellerProductBasics',productSubcategory:'sellerProductBasics',productDetails:'sellerProductBasics',productPrice:'sellerProductPricing',productQuantity:'sellerProductPricing',productUnit:'sellerProductPricing',variantSection:'sellerProductPricing',productMainImage:'sellerProductPhotos',productGallery:'sellerProductPhotos',routePackageFields:'sellerProductDispatch',productShippingFields:'sellerProductSelling',productLpp:'sellerProductPublish',productListingStatus:'sellerProductPublish'})){
+   assert.equal(await page.locator('#'+group+' #'+field).count(),1,field+' misplaced or duplicated');
+ }
+ assert.equal(await page.locator('#sellerProductDraftTools [data-draft-save]').count(),1);
+ assert.equal(await page.locator('#sellerProductForm button[type=submit]').count(),1);
+ assert.equal(await page.locator('#productInternationalFields').isVisible(),false);
+ assert.equal(await page.locator('#productMoqFields').isVisible(),false);
+ assert.equal(await page.locator('#groupCampaignFields').isVisible(),false);
+ await page.locator('#productName').fill('Fixture product');
+ await page.locator('#productPrice').fill('120');
+ await page.locator('#productQuantity').fill('20');
+ await page.locator('#productDetails').fill('One packaged test item; not submitted.');
+ await page.locator('#routePackage_county_code').selectOption('041');
+ await page.locator('#routePackage_sub_county_code').selectOption('04101');
+ for(const [key,value] of Object.entries({weight_min_kg:'1',weight_max_kg:'2',length_cm:'100',width_cm:'50',height_cm:'20'}))await page.locator('#routePackage_'+key).fill(value);
+ const pkg=await page.evaluate(()=>window.leogoRouteDelivery.sellerPayload());
+ assert.equal(pkg.county_code,'041');assert.equal(pkg.sub_county_code,'04101');assert.equal(pkg.volume_m3,0.1);
+ assert.match(await page.locator('#routePackageVolume').textContent(),/0.1 m³/);
+ assert.equal(await page.evaluate(()=>window.leogoProductModes.shippingPayload().local_available),true);
+ await page.locator('[data-draft-save]').click();
+ await page.evaluate(()=>{document.getElementById('productName').value='Edited without saving';document.getElementById('routePackage_length_cm').value='99';});
+ await page.locator('[data-draft-restore]').click();
+ assert.equal(await page.locator('#productName').inputValue(),'Fixture product');
+ assert.equal(await page.locator('#routePackage_length_cm').inputValue(),'100');
+ // Mobile and desktop screenshot evidence for the default local form.
+ await page.screenshot({path:path.join(artifacts,'seller-product-form-'+viewport.width+'.png'),fullPage:true});
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'default seller form horizontal overflow');
+ await page.locator('#productInternationalEnabled').check();
+ assert.equal(await page.locator('#productInternationalFields').isVisible(),true);
+ await page.locator('#internationalOriginCountry').fill('Test country');
+ await page.locator('#internationalItemPrice').fill('100');
+ await page.locator('#internationalCenterFee').fill('40');
+ await page.locator('#internationalDuration').fill('2');
+ await page.locator('#productMoqEnabled').check();
+ await page.locator('#productMoqMinimum').fill('3');
+ await page.locator('#productGroupEnabled').check();
+ assert.equal(await page.locator('#groupCampaignFields').isVisible(),true);
+ await page.locator('#groupOpening').fill('2027-01-01T10:00');
+ await page.locator('#groupClosing').fill('2027-01-02T10:00');
+ await page.locator('#groupUnitPrice').fill('110');
+ await page.locator('#groupDeliveryDays').fill('7');
+ const payload=await page.evaluate(()=>({shipping:window.leogoProductModes.shippingPayload(),campaign:window.leogoProductModes.campaignPayload()}));
+ assert.equal(payload.shipping.international_order_enabled,true);
+ assert.equal(payload.shipping.moq_minimum_quantity,3);
+ assert.equal(payload.campaign.enabled,true);
+ assert.equal(payload.campaign.delivery_lead_days,7);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'expanded seller form horizontal overflow');
+ await page.screenshot({path:path.join(artifacts,'seller-product-optional-'+viewport.width+'.png'),fullPage:true});
+ assert.deepEqual(errors,[]);
+ await page.close();
+ console.log('Organized Seller Add Product browser checks passed: '+viewport.width+'px, required fields, local draft, dispatch payload, optional selling controls, no overflow.');
+}
 (async()=>{
  const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
  try{
@@ -65,6 +140,7 @@ async function mock(page){
  await page.screenshot({path:path.join(artifacts,'route-admin-'+viewport.width+'.png'),fullPage:true});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  assert.deepEqual(errors,[]);await page.close();
+ await sellerProductLayout(browser,viewport);
  console.log('Route delivery browser smoke passed: '+viewport.width+'x'+viewport.height+' seller validation/edit race/error/reset/volume, customer quote, admin success/rejection, no horizontal overflow.');
  }
  }finally{await browser.close();}

@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0">
   <meta name="theme-color" content="#07152f">
   <title>LEOGO Partner Portal</title>
-  <link rel="stylesheet" href="partner.css?v=seller-navigation-20261221">
+  <link rel="stylesheet" href="partner.css?v=seller-product-form-20261223">
   <link rel="stylesheet" href="cyber.css?v=cyber-partner-7">
   <link rel="stylesheet" href="health.css?v=health-specialist-v1">
 <style>
@@ -1628,17 +1628,13 @@
             </div>
             <form id="sellerProductForm" class="panel product-form" hidden>
               <input id="sellerProductId" type="hidden">
-              <div class="section-title"><span>PRODUCT MANAGEMENT</span><h3 id="productFormTitle">Add Product / Item</h3><p>Create the product here. Flash Sale is managed separately from the Flash Sale menu.</p></div>
-              <div class="form-grid">
-                <label>Product / item name<input id="productName" type="text" maxlength="160" required></label>
-                <label>Selling price (KSh)<input id="productPrice" type="number" min="0" step="0.01" required></label>
-                <label>Availability<select id="productAvailability" required><option value="available">Available</option><option value="out_of_stock">Out of Stock</option><option value="unavailable">Unavailable</option></select></label>
-                <label>Quantity available<input id="productQuantity" type="number" min="0" step="0.001" required></label>
-                <label>Measurement unit<select id="productUnit" required>
-                  <option value="piece">Piece</option><option value="pcs">Pcs</option><option value="number">Numbers</option><option value="kg">Kg</option><option value="g">Grams</option><option value="litre">Litres</option><option value="ml">Ml</option><option value="crate">Crates</option><option value="pack">Pack</option><option value="box">Box</option><option value="bag">Bag</option><option value="bunch">Bunch</option><option value="dozen">Dozen</option><option value="pair">Pair</option><option value="set">Set</option><option value="other">Other</option>
-                </select></label>
-                <label id="productOtherUnitWrap" hidden>Other measurement unit<input id="productOtherUnit" type="text" maxlength="40"></label>
-                <label>Category<select id="productCategory" required>
+              <div class="section-title seller-product-intro"><span>PRODUCT MANAGEMENT</span><h3 id="productFormTitle">Add Product / Item</h3><p>Work through each section in order. Fields marked * are required. Additional fields may become required when you enable an option. Flash Sale is managed separately.</p></div>
+              <div id="sellerProductDraftTools" aria-label="Local draft tools"></div>
+              
+              <section class="seller-product-step" id="sellerProductBasics" aria-labelledby="sellerProductBasicsTitle">
+                <header class="seller-product-step-head"><span class="seller-product-step-number" aria-hidden="true">1</span><div><h4 id="sellerProductBasicsTitle">Product details & category</h4><p>Tell customers exactly what you are selling and where it belongs in the catalogue.</p></div></header>
+                <div class="form-grid"><label class="wide">Product / item name *<input id="productName" type="text" maxlength="160" required><small class="seller-product-help">Use the name customers search for, including brand or size when relevant.</small></label>
+                  <label>Category *<select id="productCategory" required>
   <option value="">Choose category</option>
   <option value="184a9f5f-8870-4112-87e4-d9c8d4c63a5e">FOOD &amp; DRINKS</option>
   <option value="b6de14f5-0c81-4da3-95b3-92a5f913fe3d">GROCERIES</option>
@@ -1653,29 +1649,55 @@
   <option value="393e3e96-93ee-47ed-a637-b4f2fc412100">VEHICLES AND SPARE PARTS</option>
   <option value="4b64eec5-cd2b-4302-a244-f100852ccc23">OTHER (SPECIFY)</option>
 </select></label>
-                <label>Sub-category<select id="productSubcategory"><option value="">Choose sub-category (optional)</option></select></label>
-                <label id="productCustomCategoryWrap" hidden>Specify category<input id="productCustomCategory" type="text" maxlength="120" placeholder="Type the category name"></label>
-                <label id="productCustomSubcategoryWrap" hidden>Specify sub-category<input id="productCustomSubcategory" type="text" maxlength="120" placeholder="Type the sub-category name"></label>
-                <label>Group / collection (optional)<input id="productGroup" type="text" maxlength="100" placeholder="e.g. Breakfast, Ladies Wear"></label>
-                <label>Listing status<select id="productListingStatus"><option value="active">Active</option><option value="draft">Draft</option><option value="inactive">Inactive</option></select></label>
-                <label class="wide">Product details<textarea id="productDetails" rows="4" maxlength="3000" placeholder="Size, what is included, condition, specifications..." required></textarea></label>
-                <label>Main product picture<input id="productMainImage" type="file" accept="image/jpeg,image/png,image/webp"></label>
-                <label>Optional gallery — up to 3 pictures<input id="productGallery" type="file" accept="image/jpeg,image/png,image/webp" multiple></label>
-              </div>
-              <div class="toggle-card"><label><input id="productHasVariants" type="checkbox"><span><strong>Product has variants</strong><small>Examples: size, pack size, flavour or colour.</small></span></label></div>
+                  <label id="productCustomCategoryWrap" hidden>Specify category<input id="productCustomCategory" type="text" maxlength="120" placeholder="Type the category name"></label>
+                  <label>Sub-category<select id="productSubcategory"><option value="">Choose sub-category (optional)</option></select><small class="seller-product-help">Optional unless a specific category requires it.</small></label>
+                  <label id="productCustomSubcategoryWrap" hidden>Specify sub-category<input id="productCustomSubcategory" type="text" maxlength="120" placeholder="Type the sub-category name"></label>
+                  <label>Group / collection (optional)<input id="productGroup" type="text" maxlength="100" placeholder="e.g. Breakfast, Ladies Wear"></label>
+                  <label class="wide">Product details *<textarea id="productDetails" rows="4" maxlength="3000" placeholder="Size, what is included, condition, specifications..." required></textarea><small class="seller-product-help">Describe key specifications and what the customer receives.</small></label></div><div id="restrictedCategoryNotice" class="restricted-notice" hidden>⚠️ This is a restricted category. The product can be saved to your Seller account, but it will not be publicly displayed until LEOGO activates the required compliance controls.</div>
+              </section>
+              
+              <section class="seller-product-step" id="sellerProductPricing" aria-labelledby="sellerProductPricingTitle">
+                <header class="seller-product-step-head"><span class="seller-product-step-number" aria-hidden="true">2</span><div><h4 id="sellerProductPricingTitle">Pricing, stock & variants</h4><p>Enter the price and stock for this listing. If the product has different options, add those variants below.</p></div></header>
+                <div class="form-grid"><label>Selling price (KSh)<input id="productPrice" type="number" min="0" step="0.01" required><small class="seller-product-help">Required for products without variants. With variants, leave blank to use the lowest variant price.</small></label>
+                  <label>Availability *<select id="productAvailability" required><option value="available">Available</option><option value="out_of_stock">Out of Stock</option><option value="unavailable">Unavailable</option></select></label>
+                  <label>Measurement unit *<select id="productUnit" required>
+                  <option value="piece">Piece</option><option value="pcs">Pcs</option><option value="number">Numbers</option><option value="kg">Kg</option><option value="g">Grams</option><option value="litre">Litres</option><option value="ml">Ml</option><option value="crate">Crates</option><option value="pack">Pack</option><option value="box">Box</option><option value="bag">Bag</option><option value="bunch">Bunch</option><option value="dozen">Dozen</option><option value="pair">Pair</option><option value="set">Set</option><option value="other">Other</option>
+                </select><small class="seller-product-help">The unit customers are buying.</small></label>
+                  <label id="productOtherUnitWrap" hidden>Other measurement unit<input id="productOtherUnit" type="text" maxlength="40"></label>
+                  <label>Quantity available *<input id="productQuantity" type="number" min="0" step="0.001" required><small class="seller-product-help">Overall quantity available for this item.</small></label></div><div class="toggle-card"><label><input id="productHasVariants" type="checkbox"><span><strong>Product has variants</strong><small>Examples: size, pack size, flavour or colour.</small></span></label></div>
               <div id="variantSection" class="variant-section" hidden>
-                <div class="section-title compact"><span>VARIANTS</span><h4>Add variants</h4></div>
+                <div class="section-title compact"><h5>Add each variant</h5><p>Give each variant its own name, price, stock quantity and picture.</p></div>
                 <div id="variantRows"></div>
                 <button id="addVariantRow" type="button" class="secondary">+ Add Variant</button>
               </div>
-              <div class="toggle-card"><label><input id="productLpp" type="checkbox"><span><strong>Accept Lipa Pole Pole</strong><small>Set the required first deposit and maximum payment period.</small></span></label></div>
+              </section>
+              
+              <section class="seller-product-step" id="sellerProductPhotos" aria-labelledby="sellerProductPhotosTitle">
+                <header class="seller-product-step-head"><span class="seller-product-step-number" aria-hidden="true">3</span><div><h4 id="sellerProductPhotosTitle">Product pictures</h4><p>Show the actual item. Clear, accurate pictures help customers decide what to buy.</p></div></header>
+                <div class="form-grid"><label>Main product picture *<input id="productMainImage" type="file" accept="image/jpeg,image/png,image/webp"><small class="seller-product-help">Required for a new product; existing picture stays unless replaced. Max 6 MB.</small></label>
+                  <label>Optional gallery — up to 3 pictures<input id="productGallery" type="file" accept="image/jpeg,image/png,image/webp" multiple><small class="seller-product-help">Optional: up to 3 additional images, each max 6 MB.</small></label></div>
+              </section>
+              
+              <section class="seller-product-step" id="sellerProductDispatch" aria-labelledby="sellerProductDispatchTitle">
+                <header class="seller-product-step-head"><span class="seller-product-step-number" aria-hidden="true">4</span><div><h4 id="sellerProductDispatchTitle">Dispatch location & package</h4><p>Choose the county and sub-county where this item will be sent from. Enter the approximate size of one packaged item, not the whole stock.</p></div></header>
+                <div id="sellerProductPackageMount"></div>
+              </section>
+              
+              <section class="seller-product-step" id="sellerProductSelling" aria-labelledby="sellerProductSellingTitle">
+                <header class="seller-product-step-head"><span class="seller-product-step-number" aria-hidden="true">5</span><div><h4 id="sellerProductSellingTitle">Selling & delivery options</h4><p>Local stock is the default. Only enable international ordering, minimum order quantity (MOQ) or Group / Global Orders if applicable.</p></div></header>
+                <div id="sellerProductSellingModes"></div>
+              </section>
+              
+              <section class="seller-product-step" id="sellerProductPublish" aria-labelledby="sellerProductPublishTitle">
+                <header class="seller-product-step-head"><span class="seller-product-step-number" aria-hidden="true">6</span><div><h4 id="sellerProductPublishTitle">Payment option & listing status</h4><p>Choose how this item is listed and whether to offer instalments. Products are reviewed by LEOGO Admin before publication.</p></div></header>
+                <div class="form-grid"><label>Listing status<select id="productListingStatus"><option value="active">Active</option><option value="draft">Draft</option><option value="inactive">Inactive</option></select><small class="seller-product-help">Active means available for publication after Admin approval.</small></label></div><div class="toggle-card"><label><input id="productLpp" type="checkbox"><span><strong>Accept Lipa Pole Pole</strong><small>Set the required first deposit and maximum payment period.</small></span></label></div>
               <div id="lppFields" class="mini-grid" hidden>
                 <label>First deposit (KSh)<input id="productLppDeposit" type="number" min="1" step="0.01"></label>
                 <label>Maximum period (days)<input id="productLppDays" type="number" min="1" max="365"></label>
               </div>
-              <div id="restrictedCategoryNotice" class="restricted-notice" hidden>⚠️ This is a restricted category. The product can be saved to your Seller account, but it will not be publicly displayed until LEOGO activates the required compliance controls.</div>
-              <div class="product-actions"><button id="cancelProductEdit" type="button" class="secondary" hidden>Cancel Edit</button><button type="submit">Save Product</button></div>
-              <p id="productFormStatus" class="status"></p>
+              </section>
+              <div class="seller-product-submit"><p>Check your product details, dispatch location and pictures before saving. Saving sends the product for LEOGO Admin approval.</p><div class="product-actions"><button id="cancelProductEdit" type="button" class="secondary" hidden>Cancel Edit</button><button type="submit">Save Product</button></div>
+              <p id="productFormStatus" class="status"></p></div>
             </form>
             <section class="panel">
               <div class="section-title"><span>MY PRODUCTS</span><h3>Products you can edit anytime</h3></div>
@@ -1911,17 +1933,17 @@
 <script src="taxonomy.js?v=taxonomy-5" defer></script>
 <script src="../js/public-image-optimization.js?v=1" defer></script>
 <script src="partner.js?v=route-delivery-20261222" defer></script>
-<script src="draft-recovery.js?v=partner-drafts-1" defer></script>
+<script src="draft-recovery.js?v=seller-product-form-20261223" defer></script>
 <script src="market-day.js?v=market-day-v1" defer></script>
 <script src="health.js?v=health-review-phase2-20261223" defer></script>
 <script src="health-specialist.js?v=portal-session-guard-1" defer></script>
 <script src="cyber.js?v=public-image-optimization-20261116" defer></script>
-<script src="shipping-moq.js?v=seller-zone-minimum-1" defer></script>
+<script src="shipping-moq.js?v=seller-product-form-20261223" defer></script>
 <script src="sorting-center-booking.js?v=auth-init-20261223" defer></script>
 <script src="aftersales-negotiation.js?v=portal-session-guard-1" defer></script>
 <script src="aftersales-liability-statement.js?v=portal-session-guard-1" defer></script>
 <script src="../js/partner-terms-agreements.js?v=agreement-format-signing-pad-20261221" defer></script>
   <script src="/js/portal-pwa-install.js?v=1" defer></script>
-<script src="../js/route-delivery.js?v=route-pricing-1" defer></script>
+<script src="../js/route-delivery.js?v=seller-product-form-20261223" defer></script>
 </body></html>
 
