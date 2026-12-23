@@ -57,6 +57,28 @@ const events=()=>{const handlers=new Map();return {addEventListener(n,f){(handle
   rentNote.textContent='Action recorded.';await rentLoad({preserveConfirmation:true});assert.equal(rentNote.textContent,'Action recorded.');
   rentResult={data:null,error:{message:'Temporary failure'}};await rentLoad();assert.match(rentNote.textContent,/Workflow unavailable/);
   rentAllowed=false;rentClear();assert.match(rentNote.textContent,/Waiting for verified Admin access/);
+  // Cyber selection is synchronous through the same Admin router as Reports.
+  // A slow module load must not reactivate Cyber after the user moves on.
+  const adminCore=read('admin/admin.js'),cyberSource=read('admin/cyber.js');
+  const navStart=adminCore.indexOf('  const changeView = (view, settingsTab');
+  const navEnd=adminCore.indexOf('  const changePremiumAdminTab',navStart);
+  assert.ok(navStart>0&&navEnd>navStart);
+  const makeClass=()=>{const active=new Set();return {toggle(name,value){if(value)active.add(name);else active.delete(name)},contains:name=>active.has(name)}};
+  const panels=['cyber','reports'].map(view=>({dataset:{adminPanel:view},hidden:false,classList:makeClass()}));
+  const buttons=['cyber','reports'].map(view=>({dataset:{adminView:view},classList:makeClass()}));
+  const title={textContent:''},breadcrumb={textContent:''};let resolveCyber,navErrors=0;
+  const navigation={document:{querySelectorAll:s=>s==='.admin-panel'?panels:buttons},
+    $:s=>s==='#adminPageTitle'?title:s==='#adminBreadcrumb'?breadcrumb:s==='.admin-panel.active'?panels.find(p=>p.classList.contains('active')):null,
+    viewAllowed:view=>view==='cyber'||view==='reports',viewTitles:{cyber:'Cyber Services',reports:'Reports'},
+    globalStatus(){navErrors++},friendlyError:e=>e.message,initializeReports:async()=>{},stopSupportChatPolling(){},rememberAdminRoute(){},closeSidebar(){},
+    window:{scrollTo(){},leogoRefreshCyberAdmin:()=>new Promise(r=>resolveCyber=r)}};
+  vm.createContext(navigation);vm.runInContext(adminCore.slice(navStart,navEnd)+';this.navigate=changeView;',navigation);
+  navigation.navigate('cyber');assert.equal(title.textContent,'Cyber Services');assert.ok(panels[0].classList.contains('active'));
+  navigation.navigate('reports');assert.equal(title.textContent,'Reports');
+  resolveCyber();await tick();
+  assert.equal(title.textContent,'Reports');assert.ok(panels[1].classList.contains('active'));assert.equal(panels[0].classList.contains('active'),false);assert.equal(navErrors,0);
+  assert.match(cyberSource,/button\.dataset\.adminView='cyber'/);
+  assert.doesNotMatch(cyberSource,/client\.auth\.getSession|adminPageTitle|openCyberAdmin=async|scrollTo\(/);
   const admin=read('admin/index.html');
   const modules=['wallet-partner-settlement','advertisements','advert-event-actions','rent-pole-pole','rent-pole-pole-workflow'];
   for(const name of modules){

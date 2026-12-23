@@ -117,7 +117,7 @@
 
   const viewTitles = {
     dashboard: 'Dashboard', approvals: 'Approval Center', orders: 'Orders', assisted: 'Assisted Shopping', flashsales: 'Flash Sales', marketday: 'Market Day & Free Delivery', aftersales: 'Aftersales', customers: 'Customers', customer_messages: 'Customer SMS & Email',
-    chat: 'Customer Care Chats', products: 'Products & Categories', sellers: 'Sellers', health: 'Health & Medicine', settlements: 'Partner Settlements', providers: 'Service Providers',
+    chat: 'Customer Care Chats', products: 'Products & Categories', sellers: 'Sellers', health: 'Health & Medicine', settlements: 'Partner Settlements', providers: 'Service Providers', cyber: 'Cyber Services',
     transport: 'Transport & Parcel Delivery', wallet: 'Wallet & SACCO', premium: 'Premium',
     accommodation: 'Accommodation', vacant_houses: 'Houses & Property', advertisements: 'Advertisements', loyalty: 'Loyalty & Rewards', reports: 'Reports',
     staff: 'Staff Management', settings: 'System Settings', diagnostics: 'System Diagnosis', audit: 'Audit Log'
@@ -567,6 +567,8 @@
       health: () => adminHas('approvals.read'),
       settlements: () => adminHas('settlements.read'),
       providers: () => adminHas('approvals.read'),
+      // Preserve Cyber's existing explicit approval permission for non-super-admins.
+      cyber: () => state.admin?.status==='active' && Array.isArray(state.admin.permissions) && state.admin.permissions.includes('approvals.read'),
       transport: () => adminHas('orders.read') || adminHas('delivery.manage'),
       wallet: () => adminHas('approvals.read'),
       premium: () => adminHas('premium.read'),
@@ -964,6 +966,7 @@
       [loadServiceProviders, () => adminHas('approvals.read')],
       [loadServiceListings, () => adminHas('approvals.read')],
       [loadServiceOperations, () => adminHas('approvals.read')],
+      [() => window.leogoRefreshCyberAdmin(), () => viewAllowed('cyber') && typeof window.leogoRefreshCyberAdmin==='function'],
       [loadServiceReviews, () => adminHas('approvals.read') || adminHas('delivery.manage') || adminHas('products.read')],
       [loadSellerSettlements, () => adminHas('settlements.read')],
       [loadTransportNetwork, () => adminHas('approvals.read') || adminHas('delivery.manage')],
@@ -8039,6 +8042,12 @@
     }
     if (view === 'reports') {
       initializeReports().catch((error)=>globalStatus('Reports could not load: '+friendlyError(error),'error'));
+    }
+    if(view==='cyber'&&typeof window.leogoRefreshCyberAdmin==='function'){
+      // Select synchronously; delayed reads may update records but never navigation.
+      window.leogoRefreshCyberAdmin().catch(error=>{
+        if($('.admin-panel.active')?.dataset.adminPanel==='cyber')globalStatus('Cyber module could not load: '+friendlyError(error),'error');
+      });
     }
     if (view === 'diagnostics') {
       window.leogoDiagnostics?.activate?.();
