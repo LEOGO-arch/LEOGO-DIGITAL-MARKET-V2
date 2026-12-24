@@ -1,0 +1,114 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {chromium}=require(process.env.LEOGO_PLAYWRIGHT_PATH||'playwright');
+const root=path.join(__dirname,'..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const html=read('index.html');
+const start=html.indexOf('<section class="customer-view" data-customer-panel="wallet">');
+const end=html.indexOf('<section class="customer-view" data-customer-panel="lipapolepole">',start);
+assert.ok(start>=0&&end>start);
+
+(async()=>{
+const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+try{
+ const page=await browser.newPage({viewport:{width:390,height:844},acceptDownloads:true});
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.route('https://wallet-fixture.test/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><body>'+html.slice(start,end)+'</body></html>'}));
+ await page.goto('https://wallet-fixture.test/');
+ await page.evaluate(()=>{
+  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const dt=new Date(today+'T12:00:00+03:00');dt.setUTCDate(dt.getUTCDate()-1);const yesterday=dt.toISOString().slice(0,10);
+  window.fixture={user:{id:'customer-a',email:'fixture@example.invalid'},year:today,charges:[],fee:10,failSnapshot:true,chargeCalls:0};
+  const rows=[{id:'l1',created_at:yesterday+'T10:00:00Z',entry_type:'normal_saving',direction:'credit',amount_kes:500,description:'Savings'},{id:'l2',created_at:today+'T01:00:00Z',entry_type:'challenge_saving',direction:'credit',amount_kes:50,description:'Challenge'}];
+  const tables={
+   wallet_accounts:{user_id:'customer-a',account_status:'active'},wallet_deposit_requests:[],wallet_ledger_entries:rows,
+   wallet_loan_applications:[],wallet_withdrawal_requests:[],wallet_settings:{maintenance_fee_kes:100,statement_fee_per_200_kes:10},wallet_shopping_rewards:[]
+  };
+  const client={
+   auth:{getSession:async()=>({data:{session:{user:window.fixture.user}}})},
+   from(table){const history=table==='wallet_statement_downloads'&&window.fixture.chargeCalls>=2?[{id:'snapshot-a',statement_format:'excel',statement_from:null,statement_to:null,requested_at:today+'T02:00:00Z',fee_amount_kes:20}]:null;const res={data:history??tables[table]??[],error:null};return {select(){return this},eq(){return this},order(){return this},limit(){return this},in(){return this},maybeSingle(){return Promise.resolve(res)},single(){return Promise.resolve(res)},then(resolve){return Promise.resolve(res).then(resolve)}}},
+   rpc:async(name,args)=>{
+    const f=window.fixture;
+    switch(name){
+     case 'get_my_wallet_challenge_progress':return {data:{success:true,streak:1,challenges:[{id:'challenge',start_date:yesterday,end_date:today,period_days:7,daily_amount_kes:50,challenge_status:'active',covered:1,pending:1,days:[{challenge_date:yesterday,request_status:'confirmed'},{challenge_date:today,request_status:'pending'}]}]}};
+     case 'get_wallet_security_status':return {data:{success:true,pin_is_set:true,pin_locked_until:null}};
+     case 'get_my_wallet_summary':return {data:{success:true,balance:550,cash_balance:550,withdrawable:150,reserved:400,total_saved:550,points:22}};
+     case 'get_wallet_statement_quote':return {data:{success:true,transaction_count:2,fee_amount_kes:f.fee}};
+     case 'charge_wallet_statement_download_v2':
+      f.charges.push(args);f.chargeCalls++;
+      if(f.chargeCalls===1){f.fee=20;return {data:{success:false,code:'statement_quote_changed'}};}
+      return {data:{success:true,code:f.chargeCalls>2?'already_charged':'charged',download_id:'snapshot-a',fee_amount_kes:20}};
+     case 'get_wallet_statement_snapshot_page':
+      if(f.failSnapshot){f.failSnapshot=false;return {error:{message:'Network interrupted'}};}
+      return {data:{success:true,records:rows}};
+     default:return {data:{success:true}};
+    }
+   }
+  };
+  window.leogoAuth={client};window.leogoPayments={getDestination:async()=>({data:null,error:null}),paymentNumber:()=>'',typeLabel:()=>'',destinationName:()=>'',renderInstructions:()=>{}};
+ });
+ await page.addScriptTag({path:path.join(root,'js/wallet.js')});
+ await page.waitForFunction(()=>document.querySelector('#walletConnectionBadge').textContent==='LIVE & SECURE'&&document.querySelector('#walletStatementFee').textContent==='KSh 10');
+ assert.match(await page.locator('#walletAvailableBalance').textContent(),/550/);
+ assert.match(await page.locator('#walletWithdrawableBalance').textContent(),/150/);
+ await page.locator('[data-wallet-tab="challenge"]').click();
+ assert.equal(await page.locator('#walletChallengeCalendar .is-covered').count(),1);
+ assert.equal(await page.locator('#walletChallengeCalendar .is-pending').count(),1);
+ assert.match(await page.locator('#walletChallengeHistory').textContent(),/1\/7 covered/);
+ assert.match(await page.locator('#walletChallengeSummary').textContent(),/not a debt/);
+ await page.locator('[data-wallet-tab="statements"]').click();
+ await page.locator('#walletStatementConsent').check();
+ await page.locator('#walletDownloadExcel').click();
+ await page.waitForFunction(()=>document.querySelector('#walletStatementStatus').textContent.includes('price or transaction count changed'));
+ assert.equal(await page.locator('#walletStatementConsent').isChecked(),false);
+ assert.equal(await page.locator('#walletDownloadExcel').isEnabled(),false);
+ assert.match(await page.locator('#walletStatementFee').textContent(),/20/);
+ await page.locator('#walletStatementConsent').check();
+ await page.locator('#walletDownloadExcel').click();
+ await page.waitForFunction(()=>document.querySelector('#walletStatementStatus').textContent.includes('Retry the same format and dates'));
+ assert.equal(await page.locator('#walletDownloadExcel').isEnabled(),true);
+ const downloadPromise=page.waitForEvent('download');
+ await page.locator('#walletDownloadExcel').click();
+ const download=await downloadPromise;
+ assert.match(download.suggestedFilename(),/LEOGO-Wallet-Statement.*\.xls/);
+ await page.waitForFunction(()=>document.querySelector('#walletStatementStatus').textContent.includes('no new deduction'));
+ const calls=await page.evaluate(()=>window.fixture.charges);
+ assert.equal(calls.length,3);
+ assert.equal(calls[0].p_expected_fee,10);assert.equal(calls[1].p_expected_fee,20);
+ assert.equal(calls[1].p_client_request_id,calls[2].p_client_request_id);
+ assert.equal(calls[2].p_expected_user_id,'customer-a');
+ const recovery=page.waitForEvent('download');
+ await page.getByRole('button',{name:'Recover without new fee'}).click();
+ await recovery;
+ await page.waitForFunction(()=>document.querySelector('#walletStatementStatus').textContent.includes('Previous statement recovered'));
+ assert.equal(await page.evaluate(()=>window.fixture.charges.length),3);
+ await page.locator('[data-wallet-tab="withdraw"]').click();
+ await page.locator('#walletPinToggle').click();await page.locator('#walletCurrentPin').fill('4826');
+ await page.evaluate(()=>document.dispatchEvent(new CustomEvent('leogo:authchange',{detail:{user:null}})));
+ assert.equal(await page.locator('#walletCurrentPin').inputValue(),'');
+ assert.equal(await page.locator('#walletPinForm').isVisible(),false);
+ assert.match(await page.locator('#walletConnectionBadge').textContent(),/SIGN IN REQUIRED/);
+ assert.deepEqual(errors,[]);await page.close();
+
+ const admin=await browser.newPage({viewport:{width:900,height:800}});
+ await admin.setContent('<!doctype html><html><body></body></html>');
+ await admin.evaluate(()=>{window.proofArgs=null;window.leogoAdminDb={rpc:async(name,args)=>{window.proofArgs=args;return {data:true};}};});
+ await admin.addScriptTag({path:path.join(root,'admin/payment-verification-proof.js')});
+ await admin.evaluate(()=>{window.leogoAdminDb.rpc('admin_review_approval',{p_kind:'wallet_deposit',p_decision:'approve',p_notes:'Fixture only'});});
+ assert.equal(await admin.locator('input[name=reference]').getAttribute('required'),'');
+ await admin.locator('input[name=reference]').fill('QA12345678');
+ await admin.locator('input[name=receivedAmount]').fill('500');
+ await admin.locator('input[name=recipientVerified]').check();
+ await admin.getByRole('button',{name:'Record & continue'}).click();
+ await admin.waitForFunction(()=>window.proofArgs?.p_notes.includes('Verified received amount (KSh): 500.00'));
+ assert.match(await admin.evaluate(()=>window.proofArgs.p_notes),/Payment recipient verified: yes/);
+ await admin.evaluate(()=>{window.proofArgs=null;window.leogoAdminDb.rpc('admin_review_approval',{p_kind:'premium_payment',p_decision:'approve',p_notes:''});});
+ assert.equal(await admin.locator('input[name=receivedAmount]').count(),0);
+ await admin.locator('input[name=reference]').fill('QA87654321');
+ await admin.getByRole('button',{name:'Record & continue'}).click();
+ await admin.waitForFunction(()=>window.proofArgs?.p_notes.includes('QA87654321'));
+ await admin.close();
+ console.log('Wallet browser regression passed: challenge history, distinct cash/reservations, quote change, same-request statement recovery, sign-out PIN cleanup, wallet-specific Admin evidence.');
+}finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

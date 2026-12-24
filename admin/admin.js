@@ -1687,8 +1687,21 @@
     reject.hidden = awaitingCorrection;
     approve.hidden = awaitingCorrection;
     $('#reviewNotesLabel').textContent = kind==='health_medicine_product' ? 'Classification verification evidence (approval: Classification verified: category and source; otherwise correction reason)' : requestChanges.hidden ? 'Admin notes / reason' : 'Admin notes / correction request';
-    approve.textContent = kind === 'wallet_withdrawal' && item.status === 'pending_call' ? 'Mark Customer Called' : 'Approve';
-    approve.dataset.reviewAction = kind === 'wallet_withdrawal' && item.status === 'pending_call' ? 'contacted' : 'approve';
+    const walletWithdrawal=kind==='wallet_withdrawal';
+    const walletVerified=walletWithdrawal&&Boolean(item.payload?.contacted_at)&&item.payload?.admin_notes==='Customer identity, callback and payout ownership independently verified.';
+    const walletNeedsContact=walletWithdrawal&&item.status==='pending_call'&&!walletVerified;
+    const walletProcessing=walletWithdrawal&&item.status==='approved_processing';
+    approve.textContent=walletNeedsContact?'Record Verified Customer Call':'Approve';
+    approve.dataset.reviewAction=walletNeedsContact?'contacted':'approve';
+    if(walletProcessing){approve.hidden=true;reject.hidden=true;}
+    let walletProof=document.getElementById('reviewWalletCallbackProof');
+    if(!walletProof){walletProof=document.createElement('section');walletProof.id='reviewWalletCallbackProof';$('#reviewDetails').after(walletProof);}
+    walletProof.replaceChildren();walletProof.hidden=!walletNeedsContact;
+    if(walletNeedsContact){
+      walletProof.innerHTML='<h3>Independent withdrawal verification</h3><p>Verify the actual customer using a trusted record or physical identity check, independently confirm the callback number and identify the owner of the payout account. Do not rely only on a recently changed customer profile or ask for a PIN. If the verified number differs, reject this request and guide the customer to correct it.</p><div class="review-details"><label><small>Confirmed phone from independent source</small><input id="walletVerifiedCallbackPhone" type="tel" maxlength="25" autocomplete="off" placeholder="+254…"></label><label><small>Verification reference (non-sensitive case or record reference)</small><input id="walletCallbackReference" type="text" maxlength="120" minlength="6" autocomplete="off"></label></div><label><input type="checkbox" id="walletVerifiedIdentity"> I independently verified the customer’s identity and completed the callback.</label><br><label><input type="checkbox" id="walletVerifiedPayoutOwner"> I verified the registered payout recipient and exact account on this request.</label>';
+    }
+    if(walletProcessing)setFormStatus($('#reviewStatus'),'Already approved and debited. Use Wallet & SACCO → Approved Withdrawals Awaiting Payout Proof after the actual transfer.','info');
+    else if(walletVerified)setFormStatus($('#reviewStatus'),'Independent customer and payout verification recorded. Check the amount and approval decision.','info');
     if (awaitingCorrection) {
       setFormStatus($('#reviewStatus'), 'Waiting for the partner to correct and resubmit this record. It remains in Approval Center for tracking.', 'info');
     }
@@ -1700,7 +1713,15 @@
     const item = state.activeApproval;
     if (!item) return;
     const decision = button.dataset.reviewAction;
-    const notes = $('#reviewNotes').value.trim();
+    let notes = $('#reviewNotes').value.trim();
+    if(item.kind==='wallet_withdrawal'&&decision==='contacted'){
+      const phone=$('#walletVerifiedCallbackPhone')?.value.trim()||'';
+      const reference=$('#walletCallbackReference')?.value.trim()||'';
+      if(!/^[+0-9 ()-]{7,25}$/.test(phone)||reference.length<6||reference.length>120||/[\r\n]/.test(reference)||!$('#walletVerifiedIdentity')?.checked||!$('#walletVerifiedPayoutOwner')?.checked){
+        setFormStatus($('#reviewStatus'),'Complete independent identity, verified phone, payout owner and reference checks before recording the call.','error');return;
+      }
+      notes=['Independent customer identity verified: yes','Payout account owner verified: yes','Confirmed contact phone: '+phone,'Callback verification reference: '+reference,notes].filter(Boolean).join('\n');
+    }
     if (['reject','changes_requested'].includes(decision) && notes.length < 3) {
       setFormStatus($('#reviewStatus'), decision === 'changes_requested' ? 'Explain what the applicant needs to correct before resubmitting.' : 'Add a clear rejection reason before rejecting.', 'error'); return;
     }
@@ -7825,6 +7846,7 @@
     wallet:{group:'Wallet / SACCO',title:'Wallet Overview',description:'Customer wallet accounts and confirmed funds. These values are not LEOGO revenue.',wallet:true,columns:[['date','Opened','date'],['customer','Customer'],['phone','Phone'],['status','Status'],['confirmed_balance_kes','Balance','money'],['deposits_kes','Confirmed deposits','money'],['withdrawals_kes','Completed withdrawals','money']]},
     deposits:{group:'Wallet / SACCO',title:'Deposits',description:'Wallet and savings deposit requests. Deposited funds are not LEOGO revenue.',wallet:true,columns:[['date','Submitted','date'],['customer','Customer'],['kind','Kind'],['amount_kes','Amount','money'],['reference','Payment reference'],['status','Status'],['reviewed_at','Reviewed','date']]},
     withdrawals:{group:'Wallet / SACCO',title:'Withdrawals',description:'Customer withdrawal requests and settlement progress. These are not expenses or revenue.',wallet:true,columns:[['date','Submitted','date'],['customer','Customer'],['amount_kes','Amount','money'],['method','Method'],['account','Destination'],['status','Status'],['settlement_reference','Settlement reference'],['completed_at','Completed','date']]},
+    wallet_ledger:{group:'Wallet / SACCO',title:'Wallet Transactions',description:'Confirmed ledger cash credits, cash debits and separate loyalty/voucher movements. Wallet funds are not LEOGO revenue.',wallet:true,columns:[['date','Date','date'],['customer','Customer'],['status','Type'],['direction','Direction'],['description','Description'],['reference','Reference'],['cash_credit_kes','Cash credit','money'],['cash_debit_kes','Cash debit','money'],['rewards_points','Rewards points','number']]},
     savings:{group:'Wallet / SACCO',title:'Savings Challenges',description:'Customer savings commitments and targets. Savings balances are not LEOGO revenue.',wallet:true,columns:[['date','Created','date'],['customer','Customer'],['daily_amount_kes','Daily amount','money'],['period_days','Days','number'],['target_kes','Target','money'],['start_date','Start','date'],['end_date','End','date'],['status','Status']]},
     loans:{group:'Wallet / SACCO',title:'Loan Applications',description:'Loan requests and eligibility snapshots; customer balances remain separate from revenue.',wallet:true,columns:[['date','Submitted','date'],['customer','Customer'],['amount_kes','Requested','money'],['purpose','Purpose'],['wallet_balance_kes','Wallet balance','money'],['saved_kes','Saved','money'],['saving_days','Saving days','number'],['status','Status'],['reviewed_at','Reviewed','date']]},
     premium:{group:'Programs',title:'Premium',description:'Membership payments, plan periods and current membership status.',columns:[['date','Submitted','date'],['customer','Customer'],['plan','Plan'],['amount_kes','Amount','money'],['duration_hours','Hours','number'],['reference','Reference'],['status','Payment status'],['membership_status','Membership'],['ends_at','Ends','date']]},
@@ -7889,14 +7911,20 @@
     select.innerHTML='<option value="">All statuses</option>'+state.reportStatuses[state.reportCode].map(status=>`<option value="${escapeHtml(status)}">${escapeHtml(status.replaceAll('_',' '))}</option>`).join('');
     select.value=current;
   };
+  let reportLoadVersion=0;
   const loadReport = async ({throwOnError=false}={}) => {
+    const reportVersion=++reportLoadVersion;
+    const requestedReport=state.reportCode;
     const from=$('#reportFrom').value,to=$('#reportTo').value;
     if(!from||!to||to<from){globalStatus('Choose a valid report date range.','error');return;}
     const status=$('#reportLoadStatus');status.textContent='Loading…';status.className='report-load-status loading';
     try{
       const {data,error}=state.reportCode==='website_traffic'
         ? await db.rpc('admin_site_interaction_report',{p_from:from,p_to:to})
-        : await db.rpc('admin_generate_report',{p_report_code:state.reportCode,p_from:from,p_to:to,p_status:$('#reportStatus').value||null,p_search:$('#reportSearch').value.trim()||null});
+        : requestedReport==='wallet_ledger'
+        ? await db.rpc('admin_wallet_ledger_report',{p_from:from,p_to:to,p_status:$('#reportStatus').value||null,p_search:$('#reportSearch').value.trim()||null})
+        : await db.rpc('admin_generate_report',{p_report_code:requestedReport,p_from:from,p_to:to,p_status:$('#reportStatus').value||null,p_search:$('#reportSearch').value.trim()||null});
+      if(reportVersion!==reportLoadVersion||state.reportCode!==requestedReport)return;
       if(error)throw error;
       state.reportRows=Array.isArray(data?.records)?data.records:[];
       if(state.reportCode==='website_traffic'){
@@ -7905,7 +7933,7 @@
       }
       state.reportSelected.clear();state.reportPage=1;
       updateReportStatusOptions();renderReport();status.textContent=`Updated ${formatDate(data?.generated_at||new Date().toISOString(),true)}`;status.className='report-load-status';
-    }catch(error){status.textContent='Could not load';status.className='report-load-status error';globalStatus('Report could not load: '+friendlyError(error),'error');if(throwOnError)throw error;}
+    }catch(error){if(reportVersion!==reportLoadVersion||state.reportCode!==requestedReport)return;status.textContent='Could not load';status.className='report-load-status error';globalStatus('Report could not load: '+friendlyError(error),'error');if(throwOnError)throw error;}
   };
   const selectReport = async (code) => {
     if(!reportDefinitions[code])return;
@@ -8317,6 +8345,7 @@
     $('#sidebarScrim').addEventListener('click', closeSidebar);
     $$('[data-admin-view]').forEach((button) => button.addEventListener('click', () => {
       if(button.dataset.adminView==='transport'&&button.dataset.transportTarget)activeTransportSection=button.dataset.transportTarget;
+      if(button.dataset.adminView==='reports'&&reportDefinitions[button.dataset.reportTarget])state.reportCode=button.dataset.reportTarget;
       changeView(button.dataset.adminView, button.dataset.settingsTab || '');
       if(button.dataset.adminView==='transport')changeTransportSection(activeTransportSection);
       if(button.dataset.premiumTarget) changePremiumAdminTab(button.dataset.premiumTarget);
