@@ -12,11 +12,14 @@ const ASSET_BUCKET='loan-asset-media';
 const MAX_BYTES=8*1024*1024;
 const IMAGE_TYPES=new Set(['image/jpeg','image/png','image/webp']);
 const PRIVATE_TYPES=new Set([...IMAGE_TYPES,'application/pdf']);
-let overview=null,user=null,loading=false,pickupStations=[];
+let overview=null,user=null,pickupStations=[],overviewReady=false,submitting=false,loadGeneration=0,loadFlight=null,portfolioFingerprint='';
+const APPLICATION_AGREEMENT_VERSION='1.0-application-preview';
+let agreementFingerprint='',lastDefaultType='',lastDefaultTerm=null;
+const loanPanelVisible=()=>{const panel=$('#walletTabLoans');return Boolean(panel&&!panel.hidden&&panel.getClientRects().length&&!document.hidden);};
 
 function loadStyle(){
  if($('#leogoLoanV1Css'))return;
- const l=document.createElement('link');l.id='leogoLoanV1Css';l.rel='stylesheet';l.href='css/loans.css?v=loan-v2-1';document.head.appendChild(l);
+ const l=document.createElement('link');l.id='leogoLoanV1Css';l.rel='stylesheet';l.href='css/loans.css?v=loan-availability-20261224';document.head.appendChild(l);
 }
 function destinationNumber(d){return d?.account_type==='mpesa_paybill'?(d?.paybill_number||''):(d?.till_number||d?.paybill_number||d?.account_number||'');}
 function destinationDetails(d){if(!d)return '';return (d.account_type==='mpesa_paybill'?'M-PESA Paybill':'M-PESA Till')+' · '+(d.account_name||d.business_name||d.display_name||'LEOGO DIGITAL MARKET')+(d.account_type==='mpesa_paybill'?' · Paybill Account Number: '+(d.account_number||'Not configured'):'')+(d.instructions?' · '+d.instructions:'');}
@@ -34,9 +37,10 @@ function validateFile(file,label,allowed=IMAGE_TYPES){
  if(file.size>MAX_BYTES)throw new Error(label+' must be 8 MB or smaller.');
  if(!allowed.has(file.type))throw new Error(label+' has an unsupported file type.');
 }
-async function uploadFile(file,bucket,prefix,allowed=IMAGE_TYPES){
+async function uploadFile(file,bucket,prefix,allowed=IMAGE_TYPES,owner=user?.id){
+ if(!owner||user?.id!==owner)throw new Error('Your account changed. Please sign in again.');
  validateFile(file,prefix,allowed);
- const path=user.id+'/'+prefix+'-'+Date.now()+'-'+crypto.randomUUID()+'.'+extension(file);
+ const path=owner+'/'+prefix+'-'+Date.now()+'-'+crypto.randomUUID()+'.'+extension(file);
  const {error}=await client.storage.from(bucket).upload(path,file,{upsert:false,contentType:file.type});
  if(error)throw error;
  return path;
@@ -57,15 +61,48 @@ function reason(e){
  return 'Your current verified saving history does not yet meet the saving-history loan rules.';
 }
 function currentLoanType(){return $('#walletLoanType')?.value||'savings_history';}
-function canApply(){
- // Draft agreement physical preview must not submit real applications until server-side offer acceptance is released.
- return false;
+function loanAvailability(){
+ const e=overview?.eligibility||{},s=overview?.settings||{},asset=currentLoanType()==='asset_secured';
+ if(!user)return {open:false,message:'Sign in to check loan service availability — agreement preview only.'};
+ if(!overviewReady)return {open:false,message:'Loan service availability could not be confirmed. Refresh to check — preview only.'};
+ const enabled=asset?s.asset_applications_enabled===true:(s.saving_applications_enabled===true&&e.applications_enabled===true);
+ if(!enabled)return {open:false,message:'Service currently not available — agreement preview only.'};
+ if(e.has_active_loan)return {open:false,message:'Complete your current loan before applying for another.'};
+ if(e.has_open_application)return {open:false,message:'You already have an application awaiting Admin review.'};
+ if(e.wallet_active!==true)return {open:false,message:'Your LEOGO Wallet must be active before you can apply.'};
+ if(!asset&&e.eligible!==true)return {open:false,message:reason(e)};
+ if(!(Number(asset?s.asset_max_loan_amount_kes:e.max_eligible_amount_kes)>0))return {open:false,message:'Loan limits are not available — preview only.'};
+ return {open:true,message:'Applications open for Admin review (simulation only). Use synthetic test information and documents only; do not deliver real collateral. No funds or repayment obligation will be created.'};
 }
-function legacyEligibilityPreview(){
- const e=overview?.eligibility||{},s=overview?.settings||{},type=currentLoanType();
- if(e.has_active_loan||e.has_open_application)return false;
- if(type==='asset_secured')return Boolean(s.asset_applications_enabled);
- return Boolean(e.wallet_active&&e.eligible);
+function agreementsAccepted(){
+ return Boolean($('#walletLoanConsent')?.checked&&$('#walletLoanAgreementRead')?.checked&&
+   ($('#walletLoanAgreementName')?.value.trim().length||0)>=2&&
+   (currentLoanType()!=='asset_secured'||$('#walletAssetTerms')?.checked));
+}
+function canApply(){return loanAvailability().open&&agreementsAccepted();}
+function updateApplyButton(){
+ const button=$('#walletLoanPreviewForm')?.querySelector('button[type="submit"]');if(!button)return;
+ const available=loanAvailability();
+ button.disabled=submitting||!canApply();
+ button.textContent=submitting?'Submitting…':!available.open?'Loan service unavailable — preview only':!agreementsAccepted()?'Accept all agreements to apply':currentLoanType()==='asset_secured'?'Apply for Asset Loan':'Apply for Saving-History Loan';
+}
+function toggleApplicationFields(open){
+ const asset=currentLoanType()==='asset_secured';
+ for(const el of [
+   $('#walletLoanIdentitySection'),$('#walletLoanAmount')?.closest('label'),$('#walletLoanTerm')?.closest('label'),
+   $('#walletLoanPurpose')?.closest('label'),$('#walletLoanConsent')?.closest('label'),
+   $('#walletLoanAgreementName')?.closest('label'),$('#walletLoanAgreementRead')?.closest('label')
+ ]){
+   if(!el)continue;el.hidden=!open;
+   for(const control of el.querySelectorAll('input,select,textarea'))control.disabled=!open;
+ }
+ const sec=$('#walletLoanAssetSection');
+ if(sec){sec.hidden=!open||!asset;for(const control of sec.querySelectorAll('input,select,textarea'))control.disabled=!open||!asset;}
+ const notice=$('#walletLoanAvailability');
+ if(notice){notice.textContent=loanAvailability().message;notice.classList.toggle('loan-v1-warning',!open);}
+}
+function clearAgreements(){
+ for(const id of ['walletLoanAgreementRead','walletLoanConsent','walletAssetTerms']){const input=$('#'+id);if(input)input.checked=false;}
 }
 function ensureUI(){
  const form=$('#walletLoanPreviewForm');if(!form)return;
@@ -75,9 +112,13 @@ function ensureUI(){
    wrap.innerHTML='<label><span>Loan type</span><select id="walletLoanType" required><option value="savings_history">1. Saving-History Loan</option><option value="asset_secured">2. Asset Loan (secured by an item)</option></select></label><p id="walletLoanTypeHelp">Eligibility is based on your verified LEOGO saving history.</p>';
    head?.insertAdjacentElement('afterend',wrap);
  }
+ if(!$('#walletLoanAvailability')){
+   const notice=document.createElement('p');notice.id='walletLoanAvailability';notice.className='loan-v1-warning';notice.setAttribute('role','status');
+   $('#walletLoanType')?.closest('.loan-v2-section')?.insertAdjacentElement('afterend',notice);
+ }
  if(!$('#walletLoanTermsPreview')){
    const box=document.createElement('div');box.id='walletLoanTermsPreview';box.className='loan-v1-terms';box.innerHTML='<strong>Loan terms loading…</strong><span>Eligibility and repayment terms are controlled by LEOGO Admin.</span>';
-   $('#walletLoanType')?.closest('.loan-v2-section')?.insertAdjacentElement('afterend',box);
+   $('#walletLoanAvailability')?.insertAdjacentElement('afterend',box);
  }
  if(!$('#walletLoanAgreementDraft')){
    const template=document.createElement('template');
@@ -100,13 +141,13 @@ function ensureUI(){
    $('#walletLoanPurpose')?.closest('label')?.insertAdjacentElement('afterend',asset);
  }
  if(!$('#walletLoanPortfolio')){
-   const panel=document.createElement('section');panel.id='walletLoanPortfolio';panel.className='loan-v1-customer';panel.innerHTML='<div class="loan-v1-head"><div><span>LOAN ACCOUNT</span><h4>My Loans & Repayments</h4><p>Approved loans are credited to your LEOGO Wallet. Asset Loans also show the custody status of the held item.</p></div><button id="refreshWalletLoans" type="button">Refresh</button></div><div id="walletLoanPortfolioBody" class="loan-v1-list"><div class="loan-v1-empty">Sign in to view your loan account.</div></div>';
+   const panel=document.createElement('section');panel.id='walletLoanPortfolio';panel.className='loan-v1-customer';panel.innerHTML='<div class="loan-v1-head"><div><span>LOAN ACCOUNT</span><h4>My Loans & Repayments</h4><p>Existing loan records and repayments appear here. New applications are simulation-only; no funds are credited.</p></div><button id="refreshWalletLoans" type="button">Refresh</button></div><div id="walletLoanPortfolioBody" class="loan-v1-list"><div class="loan-v1-empty">Sign in to view your loan account.</div></div>';
    form.insertAdjacentElement('afterend',panel);
  }
  if(!$('#walletLoanAgreementForm')){
    const section=document.createElement('section');section.id='walletLoanAgreementForm';section.className='loan-v2-section';
-   section.innerHTML='<h4>LEOGO Loan Terms & Agreement — V1.0</h4><p>Development form only. This is an application acknowledgement, not an approved offer or a binding loan.</p><div id="walletLoanAgreementAmounts" aria-live="polite"></div><label><span>Applicant full legal name</span><input id="walletLoanAgreementName" required maxlength="150" autocomplete="name"></label><label class="payment-paid-check"><input id="walletLoanAgreementRead" type="checkbox" required><span>I have read the master agreement and the applicable product schedule. I understand that the final amount and charges require separate acceptance before disbursement.</span></label><button type="button" id="walletLoanAgreementPrint">Print / save draft agreement as PDF</button>';
-   form.appendChild(section);
+   section.innerHTML='<h4>LEOGO Loan Terms & Agreement — V1.0</h4><p>Application acknowledgement — simulation only. This is not an approved offer, a binding loan or a promise of funds. Use synthetic test information and evidence only.</p><div id="walletLoanAgreementAmounts" aria-live="polite"></div><label><span>Applicant full legal name</span><input id="walletLoanAgreementName" required maxlength="150" autocomplete="name"></label><label class="payment-paid-check"><input id="walletLoanAgreementRead" type="checkbox" required><span>I have read the master agreement and the applicable product schedule. I understand that the final amount and charges require separate acceptance before disbursement.</span></label><button type="button" id="walletLoanAgreementPrint">Print / save draft agreement as PDF</button>';
+   form.querySelector('button[type="submit"]')?.insertAdjacentElement('beforebegin',section);
    const refreshAgreement=()=>{
      const type=currentLoanType(),e=overview?.eligibility||{},s=overview?.settings||{},asset=type==='asset_secured';
      const principal=Number($('#walletLoanAmount')?.value||0),term=Number($('#walletLoanTerm')?.value||0);
@@ -116,11 +157,13 @@ function ensureUI(){
      const round=n=>Math.round((n+Number.EPSILON)*100)/100;
      const interest=known?round(principal*Number(rate)/100):0,fee=known?round(principal*Number(feeRate)/100):0;
      $('#walletLoanAgreementAmounts').innerHTML='<p><b>'+esc(pretty(type))+'</b></p><p>Requested principal: '+esc(money(principal))+' · Requested term: '+esc(term)+' days</p><p>'+(known?'Indicative interest: '+esc(money(interest))+' ('+esc(rate)+'% flat) · Processing fee: '+esc(money(fee))+' · Indicative total: '+esc(money(round(principal+interest+fee))):'Charges and total pending confirmed terms.')+'</p><small>Taxes, actual dates, default charges and final collateral terms must be disclosed in the final offer.</small>';
-     $('#walletLoanAgreementRead').checked=false;
+     const fingerprint=JSON.stringify([type,principal,term,rate,feeRate,asset?s.asset_max_loan_amount_kes:e.max_eligible_amount_kes,asset?s.asset_loan_to_value_percent:null,asset?s.asset_grace_days:e.grace_days,asset?s.asset_recovery_after_overdue_days:null,asset?s.asset_overdue_penalty_percent:e.overdue_penalty_percent,$('#walletLoanAgreementName')?.value.trim()]);
+      if(fingerprint!==agreementFingerprint){agreementFingerprint=fingerprint;clearAgreements();}
+      updateApplyButton();
    };
    ['walletLoanType','walletLoanAmount','walletLoanTerm','walletLoanAgreementName'].forEach(id=>$('#'+id)?.addEventListener('input',refreshAgreement));
    $('#walletLoanAgreementPrint').addEventListener('click',()=>{
-     const name=$('#walletLoanAgreementName').value.trim();if(!name){$('#walletLoanAgreementName').reportValidity();return;}
+     const name=loanAvailability().open?$('#walletLoanAgreementName').value.trim():'Preview copy';if(!name){$('#walletLoanAgreementName').reportValidity();return;}
      const w=window.open('','_blank');if(!w){setStatus('Allow pop-ups to print your draft agreement.','error');return;}
      w.opener=null;
      const terms=$('#walletLoanAgreementDraft').cloneNode(true);terms.open=true;
@@ -130,13 +173,16 @@ function ensureUI(){
      w.document.body.append(w.document.importNode($('#walletLoanAgreementAmounts'),true),w.document.importNode(terms,true));
      w.print();
    });
+   form.loanRefreshAgreement=refreshAgreement;
    refreshAgreement();
  }
  if(!form.dataset.loanV2Bound){
    form.dataset.loanV2Bound='1';
    form.addEventListener('submit',submitApplication,true);
+   form.addEventListener('input',updateApplyButton);
+   form.addEventListener('change',updateApplyButton);
  }
- $('#walletLoanType')?.addEventListener('change',()=>{applyTypeUI();render();});
+ $('#walletLoanType')?.addEventListener('change',()=>{clearAgreements();applyTypeUI();render();});
  $('#walletAssetPhotos')?.addEventListener('change',()=>{
    const n=$('#walletAssetPhotos')?.files?.length||0;
    const el=$('#walletAssetPhotoCount');if(el)el.textContent=n+' asset picture'+(n===1?'':'s')+' selected. Minimum required: 4.';
@@ -152,7 +198,7 @@ function ensureUI(){
 }
 function applyTypeUI(){
  const type=currentLoanType(),asset=type==='asset_secured',sec=$('#walletLoanAssetSection');
- if(sec)sec.hidden=!asset;
+ if(sec)sec.hidden=!asset||!loanAvailability().open;
  const help=$('#walletLoanTypeHelp');
  if(help)help.textContent=asset?'Your loan amount is limited by Admin settings and the Pickup Station inspected value of the asset.':'Eligibility is based on your verified LEOGO saving history.';
  ['#walletAssetType','#walletAssetName','#walletAssetDescription','#walletAssetPickupStation','#walletAssetPhotos','#walletAssetProofType','#walletAssetProofFile','#walletAssetTerms'].forEach(sel=>{
@@ -165,7 +211,9 @@ async function loadPickupStations(){
    const {data,error}=await client.rpc('customer_list_loan_pickup_stations');
    if(error)throw error;
    pickupStations=Array.isArray(data)?data:[];
+   const previous=select.value;
    select.innerHTML='<option value="">Select Pickup Station</option>'+pickupStations.map(s=>'<option value="'+esc(s.id)+'">'+esc(s.station_name)+' — '+esc([s.town,s.sub_county,s.county].filter(Boolean).join(', '))+'</option>').join('');
+   if(pickupStations.some(p=>p.id===previous))select.value=previous;
    if(!pickupStations.length)select.innerHTML='<option value="">No active Pickup Stations available</option>';
  }catch(e){select.innerHTML='<option value="">Pickup Stations could not load</option>';}
 }
@@ -173,6 +221,7 @@ function eligibilityBadgeText(){
  const e=overview?.eligibility||{},s=overview?.settings||{},type=currentLoanType();
  if(e.has_active_loan)return 'Active loan';
  if(e.has_open_application)return 'Under review';
+ if(!overviewReady)return 'Availability unconfirmed';
  if(type==='asset_secured')return s.asset_applications_enabled?'Asset Loan open':'Asset Loans closed';
  return e.eligible?('Eligible up to '+money(e.max_eligible_amount_kes)):e.applications_enabled?'Building eligibility':'Applications closed';
 }
@@ -185,11 +234,14 @@ function render(){
  const form=$('#walletLoanPreviewForm'),button=form?.querySelector('button[type="submit"]'),amount=$('#walletLoanAmount'),term=$('#walletLoanTerm');
  syncEligibilityBadge();
  const defaultTerm=asset?Number(s.asset_default_term_days||30):Number(e.default_term_days||30);
- if(term&&!term.matches(':focus'))term.value=defaultTerm;
+ if(term&&(lastDefaultType!==type||!term.value||(String(term.value)===String(lastDefaultTerm)&&lastDefaultTerm!==defaultTerm)))term.value=defaultTerm;
+ lastDefaultType=type;lastDefaultTerm=defaultTerm;
  const max=asset?Number(s.asset_max_loan_amount_kes||0):Number(e.max_eligible_amount_kes||0);
  if(amount)amount.max=String(Math.max(1,max||1));
- const allowed=canApply();
- if(button){button.disabled=!allowed;button.textContent=allowed?(asset?'Submit Asset Loan Application':'Submit Saving-History Loan Application'):'Loan applications closed — agreement preview only';}
+ const available=loanAvailability();
+ if(!available.open)clearAgreements();
+ applyTypeUI();toggleApplicationFields(available.open);
+ form?.loanRefreshAgreement?.();updateApplyButton();
  const terms=$('#walletLoanTermsPreview');
  if(terms){
    if(asset){
@@ -202,7 +254,7 @@ function render(){
 }
 function assetMessage(c){
  const map={
-  awaiting_dropoff:'Take this asset to the selected Pickup Station for physical receiving, inspection and secure storage.',
+  awaiting_dropoff:'For simulation applications, do not deliver real collateral. Contact LEOGO for test inspection instructions.',
   received:'The Pickup Station has received the asset. Inspection is still pending.',
   stored:'The asset has been inspected and is securely stored while the loan application/loan is processed.',
   return_required:'The loan was not approved. The asset is authorized for return; contact the Pickup Station.',
@@ -221,6 +273,7 @@ function renderPortfolio(){
  const assets=Array.isArray(overview?.asset_collateral)?overview.asset_collateral:[];
  const dest=overview?.repayment_destination||null;
  const host=$('#walletLoanPortfolioBody');if(!host)return;
+ const fingerprint=JSON.stringify([user?.id,loans,apps,repayments,assets,dest]);if(fingerprint===portfolioFingerprint)return;portfolioFingerprint=fingerprint;
  let html='';
  if(dest){html+='<div class="loan-v1-destination"><div><small>Loan Repayment — assigned by LEOGO Admin</small><strong>'+esc(destinationNumber(dest)||'Payment number missing')+'</strong><span>'+esc(destinationDetails(dest))+'</span></div></div>';}
  const current=loans.find(l=>['active','overdue'].includes(l.status));
@@ -246,42 +299,69 @@ function renderPortfolio(){
  host.innerHTML=html;
  if(dest)window.leogoPayments?.renderInstructions(host,dest,'Loan Repayment Instructions');
 }
+function setLoanUser(next){
+ if((user?.id||null)===(next?.id||null)){user=next;return;}
+ user=next;loadGeneration++;loadFlight=null;overview=null;overviewReady=false;submitting=false;pickupStations=[];
+ agreementFingerprint='';lastDefaultType='';lastDefaultTerm=null;portfolioFingerprint='';
+ $('#walletLoanPreviewForm')?.reset();render();
+}
 async function load(forUser){
- if(loading)return;
- loading=true;
- try{
-   if(forUser!==undefined)user=forUser;
-   if(user===null){const {data}=await client.auth.getSession();user=data?.session?.user||null;}
-   if(!user){overview=null;render();return;}
-   const [{data,error}]=await Promise.all([client.rpc('get_my_wallet_loan_overview'),loadPickupStations()]);
-   if(error)throw error;
-   overview=data||{};render();
- }catch(error){
-   const host=$('#walletLoanPortfolioBody');if(host)host.innerHTML='<div class="loan-v1-empty error">'+esc(error?.message||'Loan account could not load.')+'</div>';
- }finally{loading=false;}
+ if(forUser!==undefined)setLoanUser(forUser);
+ else if(!user){
+   try{const generation=loadGeneration;const {data}=await client.auth.getSession();if(generation!==loadGeneration)return false;setLoanUser(data?.session?.user||null);}
+   catch{overviewReady=false;render();return false;}
+ }
+ if(!user){overviewReady=false;render();return false;}
+ if(loadFlight)return loadFlight.promise;
+ const owner=user.id,generation=loadGeneration,flight={promise:null};loadFlight=flight;
+ flight.promise=(async()=>{
+   try{
+     const {data,error}=await client.rpc('get_my_wallet_loan_overview');
+     if(user?.id!==owner||generation!==loadGeneration)return false;
+     if(error||!data?.settings||!data?.eligibility)throw error||new Error('Loan settings unavailable');
+     overview=data;overviewReady=true;render();
+     if(!pickupStations.length)loadPickupStations().catch(()=>{});
+     return true;
+   }catch(error){
+     if(user?.id!==owner||generation!==loadGeneration)return false;
+     overviewReady=false;render();
+     setStatus('Loan settings could not be refreshed. Try Refresh before applying.','error');
+     return false;
+   }finally{if(loadFlight===flight)loadFlight=null;}
+ })();
+ return flight.promise;
 }
 async function submitApplication(event){
  event.preventDefault();event.stopImmediatePropagation();
  const form=event.currentTarget;if(!user||!form.reportValidity())return;
- const type=currentLoanType(),e=overview?.eligibility||{},s=overview?.settings||{};
+ const type=currentLoanType();
+ if(submitting)return;
  if(!canApply()){
-   setStatus('Loan applications are disabled during agreement preview testing.','error');return;
+   setStatus(loanAvailability().open?'Accept all required agreements before applying.':loanAvailability().message,'error');return;
  }
+ const operationUser=user.id;
+ submitting=true;updateApplyButton();
+ if(!await load(user)||user?.id!==operationUser||type!==currentLoanType()||!canApply()){
+   if(user?.id===operationUser){submitting=false;updateApplyButton();setStatus('Loan availability or terms changed. Review the current rules and accept the agreements again.','error');}
+   return;
+ }
+ const acceptedFingerprint=agreementFingerprint;
  const amount=Number($('#walletLoanAmount')?.value||0),purpose=$('#walletLoanPurpose')?.value.trim(),consent=$('#walletLoanConsent')?.checked,term=Number($('#walletLoanTerm')?.value||0);
- if(!consent){setStatus('Accept the loan review and repayment conditions before submitting.','error');return;}
- if(!$('#walletLoanAgreementRead')?.checked||!$('#walletLoanAgreementName')?.value.trim()){setStatus('Read and acknowledge the draft loan agreement first.','error');return;}
+ if(!consent||!canApply()){submitting=false;updateApplyButton();setStatus('Review and accept all required agreements before applying.','error');return;}
  const identityType=$('#walletLoanIdentityType')?.value,identityNumber=$('#walletLoanIdentityNumber')?.value.trim();
  const front=$('#walletLoanIdFront')?.files?.[0],back=$('#walletLoanIdBack')?.files?.[0],face=$('#walletLoanPassportPhoto')?.files?.[0];
- const uploads=[];const btn=form.querySelector('button[type="submit"]');if(btn)btn.disabled=true;
+ const uploads=[];let applicationSent=false;const btn=form.querySelector('button[type="submit"]');if(btn)btn.disabled=true;
  try{
    validateFile(front,'ID / Passport front');validateFile(back,'ID / Passport back');validateFile(face,'Passport-size / face photo');
    setStatus('Uploading private identity verification files…');
-   const identityFront=await uploadFile(front,PRIVATE_BUCKET,'identity-front');uploads.push({bucket:PRIVATE_BUCKET,path:identityFront});
-   const identityBack=await uploadFile(back,PRIVATE_BUCKET,'identity-back');uploads.push({bucket:PRIVATE_BUCKET,path:identityBack});
-   const passportPhoto=await uploadFile(face,PRIVATE_BUCKET,'passport-photo');uploads.push({bucket:PRIVATE_BUCKET,path:passportPhoto});
+   const identityFront=await uploadFile(front,PRIVATE_BUCKET,'identity-front',IMAGE_TYPES,operationUser);uploads.push({bucket:PRIVATE_BUCKET,path:identityFront});
+   const identityBack=await uploadFile(back,PRIVATE_BUCKET,'identity-back',IMAGE_TYPES,operationUser);uploads.push({bucket:PRIVATE_BUCKET,path:identityBack});
+   const passportPhoto=await uploadFile(face,PRIVATE_BUCKET,'passport-photo',IMAGE_TYPES,operationUser);uploads.push({bucket:PRIVATE_BUCKET,path:passportPhoto});
 
    const payload={
-     loan_type:type,requested_amount_kes:amount,purpose,requested_term_days:term,consent_accepted:true,
+     loan_type:type,requested_amount_kes:amount,purpose,requested_term_days:term,consent_accepted:consent&&agreementsAccepted(),
+      application_agreement_version:APPLICATION_AGREEMENT_VERSION,application_agreement_accepted:$('#walletLoanAgreementRead')?.checked===true,
+      applicant_agreement_name:$('#walletLoanAgreementName')?.value.trim(),
      identity_type:identityType,identity_number:identityNumber,
      identity_front_path:identityFront,identity_back_path:identityBack,applicant_passport_photo_path:passportPhoto,
      asset_terms_accepted:false
@@ -294,8 +374,8 @@ async function submitApplication(event){
      const proof=$('#walletAssetProofFile')?.files?.[0];validateFile(proof,'Proof of ownership',PRIVATE_TYPES);
      setStatus('Uploading asset pictures and ownership proof…');
      const assetPaths=[];
-     for(let i=0;i<photos.length;i++){const p=await uploadFile(photos[i],ASSET_BUCKET,'asset-'+(i+1));assetPaths.push(p);uploads.push({bucket:ASSET_BUCKET,path:p});}
-     const proofPath=await uploadFile(proof,PRIVATE_BUCKET,'ownership-proof',PRIVATE_TYPES);uploads.push({bucket:PRIVATE_BUCKET,path:proofPath});
+     for(let i=0;i<photos.length;i++){const p=await uploadFile(photos[i],ASSET_BUCKET,'asset-'+(i+1),IMAGE_TYPES,operationUser);assetPaths.push(p);uploads.push({bucket:ASSET_BUCKET,path:p});}
+     const proofPath=await uploadFile(proof,PRIVATE_BUCKET,'ownership-proof',PRIVATE_TYPES,operationUser);uploads.push({bucket:PRIVATE_BUCKET,path:proofPath});
      payload.asset_terms_accepted=Boolean($('#walletAssetTerms')?.checked);
      payload.asset={
        pickup_station_id:$('#walletAssetPickupStation')?.value,
@@ -306,16 +386,20 @@ async function submitApplication(event){
      };
    }
 
+   if(user?.id!==operationUser||!canApply()||type!==currentLoanType()||acceptedFingerprint!==agreementFingerprint)throw new Error('Loan availability or agreement acceptance changed. Review the rules before trying again.');
    setStatus('Submitting your loan application securely…');
-   const {data,error}=await client.rpc('submit_wallet_loan_application_v3',{p_application:payload});
-   if(error)throw error;
+   applicationSent=true;
+   const {data,error,status}=await client.rpc('submit_wallet_loan_application_v3',{p_application:payload});
+   if(error){if(status>=400&&status<500&&status!==408)applicationSent=false;throw error;}
+   if(user?.id!==operationUser)return;
    form.reset();applyTypeUI();
-   setStatus(type==='asset_secured'?'Asset Loan application submitted. Take the asset to the selected Pickup Station for inspection and secure storage.':'Saving-History Loan application submitted for Admin review.','success');
+   setStatus(type==='asset_secured'?'Asset Loan application submitted for simulation review. Do not deliver real collateral for a test application.':'Saving-History Loan application submitted for simulation review. No funds were credited.','success');
    await load(user);
  }catch(error){
-   await cleanupUploads(uploads);
-   setStatus(error?.message||'Loan application could not be submitted.','error');
-   if(btn)btn.disabled=false;
+   if(!applicationSent&&user?.id===operationUser)await cleanupUploads(uploads);
+   if(user?.id===operationUser)setStatus(applicationSent?'Submission could not be confirmed. Refresh your loan account before trying again.':error?.message||'Loan application could not be submitted.','error');
+ }finally{
+   if(user?.id===operationUser){submitting=false;updateApplyButton();}
  }
 }
 async function submitRepayment(event){
@@ -332,10 +416,19 @@ function init(){
  const simulation=document.createElement('script');
  simulation.src='js/wallet-loan-simulation.js?v=rent-advance-requests-1';
  document.head.appendChild(simulation);
- loadStyle();ensureUI();load();
+ loadStyle();ensureUI();render();load();
+ const tab=$('#walletTabLoans');
+ if(tab&&window.MutationObserver)new MutationObserver(()=>{if(loanPanelVisible())load();}).observe(tab,{attributes:true,attributeFilter:['hidden']});
+ document.addEventListener('visibilitychange',()=>{if(loanPanelVisible())load();});
+ window.addEventListener('focus',()=>{if(loanPanelVisible())load();});
+ window.addEventListener('online',()=>{if(loanPanelVisible())load();});
+ setInterval(()=>{if(loanPanelVisible()&&!submitting)load();},30000);
  const badge=$('#walletLoanEligibility');
  if(badge&&window.MutationObserver){new MutationObserver(()=>syncEligibilityBadge()).observe(badge,{childList:true,characterData:true,subtree:true});}
- client.auth.onAuthStateChange((_event,session)=>{user=session?.user||null;load(user);});
+ client.auth.onAuthStateChange((_event,session)=>{
+   const next=session?.user||null;
+   if((user?.id||null)!==(next?.id||null)){setLoanUser(next);setTimeout(()=>load(next),0);}
+ });
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();
