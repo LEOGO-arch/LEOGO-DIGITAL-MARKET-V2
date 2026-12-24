@@ -886,7 +886,7 @@
     elements.withdrawalForm.reset();
     delete elements.withdrawalForm.dataset.requestId;
     elements.withdrawalForm.hidden=false;
-    setMessage(elements.withdrawalStatus,'Withdrawal authorized and requested. Admin/Staff will independently verify your identity and payout details before approval.','success');
+    setMessage(elements.withdrawalStatus,'Withdrawal authorized and requested. Check your SMS and wallet history for the request confirmation. Admin/Staff will verify your identity and payout details before approval; a separate SMS confirms verified payout.','success');
     await loadWallet(currentUser);
   };
   elements.withdrawalToggle?.addEventListener('click', () => {

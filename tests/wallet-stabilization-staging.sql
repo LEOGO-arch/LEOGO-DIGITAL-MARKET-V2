@@ -2,7 +2,7 @@
 do $test$
 declare
  u uuid:=gen_random_uuid(); other_user uuid:=gen_random_uuid(); admin_id uuid:=gen_random_uuid();
- sid uuid:=gen_random_uuid(); challenge_id uuid; otp_code text;
+ sid uuid:=gen_random_uuid(); challenge_id uuid; otp_code text; auth_sms uuid; paid_sms uuid; auth_token uuid; paid_token uuid;
  dep uuid; dup uuid; c uuid; d uuid; wd uuid; statement_id uuid; req uuid:=gen_random_uuid(); statement_req uuid:=gen_random_uuid();
  ref text:=upper(substr(replace(gen_random_uuid()::text,'-',''),1,10));
  ref2 text:=upper(substr(replace(gen_random_uuid()::text,'-',''),1,10));
@@ -10,6 +10,7 @@ declare
  proof text; data jsonb; q jsonb; fee numeric; before_count bigint; changed_count bigint; today date:=(now() at time zone 'Africa/Nairobi')::date;
 begin
  begin
+  if has_function_privilege('authenticated','public.edge_wallet_withdrawal_sms_recipient_valid(uuid,uuid)','execute') or has_function_privilege('anon','public.edge_wallet_withdrawal_sms_recipient_valid(uuid,uuid)','execute') or has_function_privilege('authenticated','private.queue_wallet_withdrawal_status_sms(uuid,text)','execute') then raise exception 'notification service role permissions exposed';end if;
   insert into auth.users(id,email) values(u,'wallet-qa-'||u||'@example.invalid'),(other_user,'wallet-qa-'||other_user||'@example.invalid'),(admin_id,'wallet-qa-'||admin_id||'@example.invalid');
   update auth.users set phone='254700000001',phone_confirmed_at=now()-interval '2 days' where id=u;
   insert into auth.sessions(id,user_id) values(sid,u);
@@ -65,6 +66,20 @@ begin
   wd:=(data->>'request_id')::uuid;
   data:=public.confirm_wallet_withdrawal_otp(challenge_id,otp_code);
   if data->>'code'<>'already_submitted' or (data->>'request_id')::uuid<>wd then raise exception 'withdrawal retry not idempotent';end if;
+  execute 'reset role';
+  select id,delivery_token into auth_sms,auth_token from public.order_sms_outbox where event_key='wallet_withdrawal_status:'||wd::text||':authorized';
+  if auth_sms is null or (select count(*) from public.order_sms_outbox where event_key='wallet_withdrawal_status:'||wd::text||':authorized')<>1 then raise exception 'authorization notice missing or duplicated';end if;
+  if not exists(select 1 from public.order_sms_outbox where id=auth_sms and recipient_phone='254700000001' and message like '%KSh 400.00%successfully authorized%awaiting Admin verification%') then raise exception 'authorization notice misleading or wrong recipient';end if;
+  if exists(select 1 from public.order_sms_outbox where event_key='wallet_withdrawal_status:'||wd::text||':completed') then raise exception 'premature payout notice';end if;
+  update public.order_sms_outbox set status='sending' where id=auth_sms;
+  execute 'set local role service_role';
+  if not public.edge_wallet_withdrawal_sms_recipient_valid(auth_sms,auth_token) then raise exception 'valid recipient denied';end if;
+  if public.edge_wallet_withdrawal_sms_recipient_valid(auth_sms,gen_random_uuid()) then raise exception 'invalid job credentials accepted';end if;
+  execute 'reset role';update auth.users set phone_confirmed_at=now() where id=u;execute 'set local role service_role';
+  if public.edge_wallet_withdrawal_sms_recipient_valid(auth_sms,auth_token) then raise exception 'recently changed phone accepted';end if;
+  execute 'reset role';update auth.users set phone_confirmed_at=now()-interval '2 days' where id=u;
+  execute 'set local role authenticated';
+
   execute 'reset role';execute 'set local role service_role';
   data:=public.wallet_issue_withdrawal_otp(u,sid,401,'mpesa','QA','0700000001',req,'7381');
   if data->>'code'<>'request_details_changed' then raise exception 'changed withdrawal retry accepted';end if;
@@ -97,8 +112,34 @@ begin
   begin perform public.admin_review_approval('wallet_withdrawal',wd,'contacted','QA only');raise exception 'unverified callback accepted';exception when others then if sqlerrm not like '%independent customer identity%' then raise;end if;end;
   perform public.admin_review_approval('wallet_withdrawal',wd,'contacted',E'Independent customer identity verified: yes\nPayout account owner verified: yes\nConfirmed contact phone: +254700000001\nCallback verification reference: QA-ONLY-ROLLED-BACK');
   perform public.admin_review_approval('wallet_withdrawal',wd,'approve','QA approval');
+  execute 'reset role';
+  if exists(select 1 from public.order_sms_outbox where event_key='wallet_withdrawal_status:'||wd::text||':completed') then raise exception 'approval incorrectly triggered payout notice';end if;
+  execute 'set local role authenticated';
+  -- A failed SMS queue insertion must not undo actual manual payout confirmation.
+  begin
+    execute 'reset role';
+    alter table public.order_sms_outbox add constraint wallet_sms_test_completion_failure check(event_key not like 'wallet_withdrawal_status:%:completed') not valid;
+    execute 'set local role authenticated';
+    perform public.admin_complete_wallet_withdrawal(wd,'QA-FAIL-'||ref,true);
+    execute 'reset role';
+    if not exists(select 1 from public.wallet_withdrawal_requests where id=wd and request_status='completed') then raise exception 'SMS failure rolled back payout';end if;
+    if exists(select 1 from public.order_sms_outbox where event_key='wallet_withdrawal_status:'||wd::text||':completed') then raise exception 'injected outbox failure did not apply';end if;
+    raise sqlstate 'ZX002' using message='rollback injected outbox failure';
+  exception when sqlstate 'ZX002' then null;
+  end;
+  execute 'reset role';execute 'set local role authenticated';
+
   begin perform public.admin_complete_wallet_withdrawal(wd,'QATEST12345',false);raise exception 'unverified payout completed';exception when others then if sqlerrm not like '%Confirm the external payout%' then raise;end if;end;
   perform public.admin_complete_wallet_withdrawal(wd,'QA-'||ref,true);
+  execute 'reset role';
+  select id,delivery_token into paid_sms,paid_token from public.order_sms_outbox where event_key='wallet_withdrawal_status:'||wd::text||':completed';
+  if paid_sms is null or not exists(select 1 from public.order_sms_outbox where id=paid_sms and recipient_phone='254700000001' and message like '%KSh 400.00%processed successfully%sent to your M-Pesa wallet%') then raise exception 'verified payout SMS missing or wrong';end if;
+  perform private.queue_wallet_withdrawal_status_sms(wd,'completed');
+  if (select count(*) from public.order_sms_outbox where event_key='wallet_withdrawal_status:'||wd::text||':completed')<>1 then raise exception 'payout notification duplicated';end if;
+  update public.order_sms_outbox set status='sending' where id=paid_sms;
+  execute 'set local role service_role';if not public.edge_wallet_withdrawal_sms_recipient_valid(paid_sms,paid_token) then raise exception 'completed payout recipient was denied';end if;
+  execute 'reset role';execute 'set local role authenticated';
+
   data:=public.admin_wallet_ledger_report(today,today,null,'QA only');
   if (data->>'record_count')::int<3 then raise exception 'wallet ledger admin report failed';end if;
   execute 'reset role';
@@ -108,4 +149,4 @@ begin
  exception when sqlstate 'ZX001' then null;
  end;
 end $test$;
-select 'PASS: wallet verification, shared PIN lock, challenge retry, withdrawal reservation and idempotency, statement quote and immutable retry, account isolation, payout and reporting; synthetic changes rolled back' as result;
+select 'PASS: authorization and verified payout SMS, no approval-stage false success, idempotency, verified recipient, outbox failure isolation, and wallet regression; synthetic changes rolled back' as result;
