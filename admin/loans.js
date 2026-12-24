@@ -278,9 +278,8 @@ async function loanAction(e){
 }
 async function reviewRepayment(e){
  const b=e.target.closest('[data-repay-review]');if(!b)return;
- const decision=b.dataset.decision;let notes='';
- if(decision==='reject'){notes=prompt('Reason for rejection:')||'';if(notes.trim().length<3)return;}
- else {const reference=prompt('Enter the exact reference from the genuine received payment notification:')||'';if(reference.trim().length<6)return;if(!window.confirm('Confirm that the exact repayment amount and receiving account match the submitted transaction.'))return;notes='Payment notification reference: '+reference.trim();}
+ const decision=b.dataset.decision,notes=prompt(decision==='reject'?'Reason for rejection:':'Optional verification note (official payment evidence is collected next):')||'';
+ if(decision==='reject'&&notes.trim().length<3)return;
  b.disabled=true;const {error}=await client.rpc('admin_review_wallet_loan_repayment',{p_repayment_id:b.dataset.repayReview,p_decision:decision,p_notes:notes||null});
  if(error){alert(error.message);b.disabled=false;return;}await loadAll();
 }
