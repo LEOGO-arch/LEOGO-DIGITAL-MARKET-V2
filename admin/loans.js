@@ -80,7 +80,7 @@ async function performSettingsSave(payload,access){
  return {error:result.error};
 }
 
-function loadStyle(){if($('#leogoLoanV1Css'))return;const l=document.createElement('link');l.id='leogoLoanV1Css';l.rel='stylesheet';l.href='../css/loans.css?v=published-agreement-20261225';document.head.appendChild(l);}
+function loadStyle(){if($('#leogoLoanV1Css'))return;const l=document.createElement('link');l.id='leogoLoanV1Css';l.rel='stylesheet';l.href='../css/loans.css?v=loan-launch-controls-20261225';document.head.appendChild(l);}
 function input(name,label,step='0.01',min='0'){return '<label><span>'+label+'</span><input name="'+name+'" type="number" min="'+min+'" step="'+step+'" required></label>';}
 function ensureUI(){
  const panel=$('[data-admin-panel="wallet"]');if(!panel||$('#adminLoanModule'))return;
@@ -140,7 +140,7 @@ function renderApplications(){
    const assetDetails=c?'<div class="loan-v1-grid"><div><small>Asset</small><b>'+esc(c.asset_name)+' · '+esc(c.asset_type)+'</b></div><div><small>Pickup Station</small><b>'+esc(c.pickup_station_name||'—')+'</b></div><div><small>Custody</small><b>'+pretty(c.custody_status)+'</b></div><div><small>Declared value</small><b>'+(c.declared_value_kes?money(c.declared_value_kes):'—')+'</b></div><div><small>Inspection value</small><b>'+(c.inspection_value_kes?money(c.inspection_value_kes):'Pending')+'</b></div><div><small>Condition</small><b>'+pretty(c.condition_grade||'Pending')+'</b></div></div><p class="loan-v2-muted">'+esc(c.asset_description||'')+'</p>':'';
    const canApprove=a.application_status==='pending'||a.application_status==='under_review';
    const assetReady=a.loan_type!=='asset_secured'||c?.custody_status==='stored';
-   return '<article class="loan-v1-card"><header><div><b>'+esc(a.customer_name||'Customer')+'</b><h5>'+pretty(a.loan_type)+' · '+pretty(a.application_status)+'</h5><small>'+esc(a.customer_phone||'')+' · '+esc(a.customer_email||'')+'</small></div><strong>'+money(a.requested_amount_kes)+'</strong></header>'+
+   return '<article class="loan-v1-card"><header><div><b>'+esc(a.customer_name||'Customer')+'</b><h5>'+pretty(a.loan_type)+' · '+(a.operating_mode==='live'?'Live application':'Test application')+' · '+pretty(a.application_status)+'</h5><small>'+esc(a.customer_phone||'')+' · '+esc(a.customer_email||'')+'</small></div><strong>'+money(a.requested_amount_kes)+'</strong></header>'+
    '<div class="loan-v1-grid"><div><small>ID type</small><b>'+pretty(a.identity_type)+'</b></div><div><small>ID / Passport No.</small><b>'+esc(a.identity_number||'—')+'</b></div><div><small>Requested term</small><b>'+Number(a.requested_term_days||0)+' days</b></div><div><small>Purpose</small><b>'+esc(a.purpose||'')+'</b></div><div><small>Saving history</small><b>'+money(a.total_saved_at_application)+' · '+Number(a.confirmed_saving_days_at_application||0)+' days</b></div><div><small>Submitted</small><b>'+date(a.submitted_at)+'</b></div></div>'+
    assetDetails+fileButtons(a)+
    (canApprove?'<div class="loan-v1-actions"><button type="button" data-loan-app="'+a.id+'" data-decision="under_review">Mark Under Review</button><button type="button" data-loan-app="'+a.id+'" data-decision="approve" '+(assetReady?'':'disabled title="Asset must be stored after inspection"')+'>Approve</button><button type="button" class="secondary" data-loan-app="'+a.id+'" data-decision="reject">Reject</button>'+(a.loan_type==='asset_secured'&&!assetReady?'<span class="loan-v2-muted">Approval unlocks after Pickup Station inspection & storage.</span>':'')+'</div>':'')+
@@ -278,14 +278,14 @@ async function loanAction(e){
 }
 async function reviewRepayment(e){
  const b=e.target.closest('[data-repay-review]');if(!b)return;
- const decision=b.dataset.decision,notes=prompt(decision==='reject'?'Reason for rejection:':'Verification note (optional):')||'';
+ const decision=b.dataset.decision,notes=prompt(decision==='reject'?'Reason for rejection:':'Optional verification note (official payment evidence is collected next):')||'';
  if(decision==='reject'&&notes.trim().length<3)return;
  b.disabled=true;const {error}=await client.rpc('admin_review_wallet_loan_repayment',{p_repayment_id:b.dataset.repayReview,p_decision:decision,p_notes:notes||null});
  if(error){alert(error.message);b.disabled=false;return;}await loadAll();
 }
 function init(){
  const simulation=document.createElement('script');
- simulation.src='../js/wallet-loan-simulation.js?v=published-agreement-20261225';
+ simulation.src='../js/wallet-loan-simulation.js?v=loan-launch-controls-20261225';
  document.head.appendChild(simulation);
  loadStyle();ensureUI();
  // The parent Admin UI publishes access only after verifying the account.

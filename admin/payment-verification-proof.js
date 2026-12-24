@@ -27,7 +27,7 @@
   };
 
   let pendingForm = Promise.resolve();
-  const captureEvidence = (walletDeposit=false) => new Promise(resolve => {
+  const captureEvidence = (strictEvidence=false) => new Promise(resolve => {
     const overlay = document.createElement('div');
     overlay.id = 'leogoPaymentNoticeOverlay';
     overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483600;background:rgba(8,18,37,.75);display:flex;align-items:center;justify-content:center;padding:18px;overflow:auto';
@@ -41,13 +41,13 @@
       '<p style="margin:0;line-height:1.5;font-size:14px">Check the official receiving account notification. Enter the transaction reference <strong>or</strong> the transaction date/time as shown on the notification (Kenya time). This record will be kept with your verification.</p>' +
       '<label style="display:grid;gap:5px">Transaction reference (if available)<input name="reference" type="text" maxlength="41" placeholder="e.g. ABC1234567" autocomplete="off" style="width:100%;padding:10px;border:1px solid #aab4c5;border-radius:8px"></label>' +
       '<label style="display:grid;gap:5px">Transaction time — EAT (if reference unavailable)<input name="time" type="datetime-local" style="width:100%;padding:10px;border:1px solid #aab4c5;border-radius:8px"></label>' +
-      (walletDeposit?'<p style="margin:0;font-size:14px">For a savings deposit, confirm the exact official reference matches the customer submission, actual amount received, and recipient account. Do not rely on a forwarded message.</p><label style="display:grid;gap:5px">Verified amount received (KSh)<input name="receivedAmount" type="number" min="0.01" step="0.01" max="1000000" required></label><label><input name="recipientVerified" type="checkbox" required> I independently verified the receiving account and actual payment.</label>':'') +
+      (strictEvidence?'<p style="margin:0;font-size:14px">For a savings deposit or loan repayment, confirm the exact official reference matches the customer submission, actual amount received, and recipient account. Do not rely on a forwarded message.</p><label style="display:grid;gap:5px">Verified amount received (KSh)<input name="receivedAmount" type="number" min="0.01" step="0.01" max="1000000" required></label><label><input name="recipientVerified" type="checkbox" required> I independently verified the receiving account and actual payment.</label>':'') +
       '<p role="alert" data-error style="margin:0;color:#b42318;font-size:13px" hidden></p>' +
       '<div style="display:flex;justify-content:flex-end;gap:10px"><button type="button" data-cancel style="padding:10px 14px">Cancel</button><button type="submit" style="padding:10px 16px;background:#123b79;color:white;border:0;border-radius:8px;font-weight:700">Record &amp; continue</button></div>';
     overlay.append(card);
     document.body.append(overlay);
     const reference = card.elements.reference;
-    if(walletDeposit)reference.required=true;
+    if(strictEvidence)reference.required=true;
     const time = card.elements.time;
     const error = card.querySelector('[data-error]');
     const finish = value => { overlay.remove(); resolve(value); };
@@ -71,14 +71,14 @@
         error.textContent = 'Enter a valid transaction date and time that is not in the future.';
         return;
       }
-      const amount=walletDeposit?Number(card.elements.receivedAmount.value):0;
-      if(walletDeposit&&(!ref||!Number.isFinite(amount)||amount<=0||!card.elements.recipientVerified.checked)){
+      const amount=strictEvidence?Number(card.elements.receivedAmount.value):0;
+      if(strictEvidence&&(!ref||!Number.isFinite(amount)||amount<=0||!card.elements.recipientVerified.checked)){
         error.hidden=false;error.textContent='Record the official reference, exact received amount and verified recipient.';return;
       }
       finish([
         ref ? 'Payment notification reference: ' + ref : '',
-        walletDeposit?'Verified received amount (KSh): '+amount.toFixed(2):'',
-        walletDeposit?'Payment recipient verified: yes':'',
+        strictEvidence?'Verified received amount (KSh): '+amount.toFixed(2):'',
+        strictEvidence?'Payment recipient verified: yes':'',
         dateTime ? 'Payment notification time (EAT): ' + dateTime.replace('T',' ') : ''
       ].filter(Boolean).join('\n'));
     });
@@ -88,15 +88,15 @@
   // Reusable by isolated Admin modules using their own authenticated client.
   window.leogoRequirePaymentNotification = (rpcName, args, originalRpc, options) => {
     if (!positive[rpcName]?.(args || {})) return originalRpc(rpcName,args,options);
-    const walletDeposit=rpcName==='review_wallet_deposit'||(rpcName==='admin_review_approval'&&args?.p_kind==='wallet_deposit');
-    const request = pendingForm.then(() => captureEvidence(walletDeposit));
+    const strictEvidence=rpcName==='review_wallet_deposit'||rpcName==='admin_review_wallet_loan_repayment'||(rpcName==='admin_review_approval'&&args?.p_kind==='wallet_deposit');
+    const request = pendingForm.then(() => captureEvidence(strictEvidence));
     pendingForm = request.then(() => undefined, () => undefined);
     return request.then(evidence => {
       if (!evidence) return { data:null, error:{ message:'Payment verification cancelled — no notification evidence was saved.' } };
       const notesKey = rpcName === 'review_wallet_deposit' ? 'p_admin_notes'
         : rpcName === 'admin_aftersales_verify_return_shipping_payment' ? 'p_note'
         : 'p_notes';
-      const oldNotes = String(args?.[notesKey] || '').trim().slice(0,walletDeposit?Math.max(0,499-evidence.length):10000);
+      const oldNotes = String(args?.[notesKey] || '').trim().slice(0,strictEvidence?Math.max(0,499-evidence.length):10000);
       return originalRpc(rpcName, { ...args, [notesKey]: evidence + (oldNotes ? '\n' + oldNotes : '') }, options);
     });
   };
