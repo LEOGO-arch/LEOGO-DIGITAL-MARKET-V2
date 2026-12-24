@@ -7,7 +7,78 @@ const esc=(v='')=>String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','
 const money=v=>'KSh '+Number(v||0).toLocaleString('en-KE',{maximumFractionDigits:2});
 const date=v=>v?new Intl.DateTimeFormat('en-KE',{dateStyle:'medium',timeZone:'Africa/Nairobi'}).format(new Date(String(v).length===10?v+'T12:00:00+03:00':v)):'—';
 const pretty=v=>String(v||'').replaceAll('_',' ').replace(/\b\w/g,x=>x.toUpperCase());
-let settings={},summary={},applications=[],loans=[],repayments=[],busy=false;
+let settings={},summary={},applications=[],loans=[],repayments=[];
+let settingsLoaded=false,settingsDirty=false,settingsSaving=false,settingsRevision=0,settingsOwner=null,settingsEpoch=null,loadFlight=null;
+const numberFields=['minimum_total_saved_kes','minimum_saving_days','max_loan_amount_kes','loan_to_savings_ratio','interest_percent','processing_fee_percent','default_term_days','grace_days','overdue_penalty_percent','asset_max_loan_amount_kes','asset_loan_to_value_percent','asset_interest_percent','asset_processing_fee_percent','asset_default_term_days','asset_grace_days','asset_overdue_penalty_percent','asset_recovery_after_overdue_days'];
+const booleanFields=['applications_enabled','asset_applications_enabled','allow_partial_repayment'];
+const adminAccess=()=>window.leogoAdminAccess?.();
+const sameAdmin=access=>Boolean(access?.active&&access.userId&&adminAccess()?.active&&adminAccess().userId===access.userId&&adminAccess().epoch===access.epoch);
+function settingsStatus(message){const el=$('#adminLoanSettingsStatus');if(el)el.textContent=message;}
+function updateSettingsControls(){
+ const form=$('#adminLoanSettings');if(!form)return;
+ const editable=settingsLoaded&&!settingsSaving&&Boolean(adminAccess()?.active);
+ for(const name of [...numberFields,...booleanFields])if(form.elements[name])form.elements[name].disabled=!editable;
+ const button=form.querySelector('button[type="submit"]');if(button){button.disabled=!editable;button.textContent=settingsSaving?'Saving…':'Save Loan Rules';}
+}
+function applySettings(){
+ const form=$('#adminLoanSettings');if(!form||!settingsLoaded||settingsDirty||settingsSaving)return;
+ for(const k of [...numberFields,...booleanFields]){
+   const el=form.elements[k];if(!el)continue;
+   if(el.type==='checkbox')el.checked=settings[k]===true;else el.value=settings[k]??'';
+ }
+}
+function resetSettingsOwner(access){
+ const owner=access?.active?access.userId:null;
+ const epoch=access?.active?access.epoch:null;
+ if(owner===settingsOwner&&epoch===settingsEpoch)return;
+ settingsOwner=owner;settingsEpoch=epoch;settingsRevision++;settingsLoaded=false;settingsDirty=false;settingsSaving=false;
+ settings={};summary={};applications=[];loans=[];repayments=[];loadFlight=null;
+ const form=$('#adminLoanSettings');if(form)form.reset();
+ render();settingsStatus(owner?'Loading saved loan rules…':'');
+}
+function matchesSettings(actual,expected){
+ return Boolean(actual&&typeof actual==='object'&&numberFields.every(k=>actual[k]!=null&&actual[k]!==''&&Number(actual[k])===expected[k])&&booleanFields.every(k=>actual[k]===expected[k]));
+}
+function completeSettings(actual){
+ return Boolean(actual&&typeof actual==='object'&&numberFields.every(k=>actual[k]!=null&&actual[k]!==''&&Number.isFinite(Number(actual[k])))&&booleanFields.every(k=>typeof actual[k]==='boolean'));
+}
+const expiredJwt=result=>Number(result?.status)===401&&/jwt (?:is )?expired|token (?:is )?expired/i.test(String(result?.error?.message||''));
+const uncertainSave=result=>Number(result?.status)===0||Number(result?.status)===408||Number(result?.status)>=500||
+ /failed to fetch|network|timeout|timed out|load failed|fetch failed|connection|aborterror/i.test(String(result?.error?.message||''));
+async function loanRpc(name,args,timeout=20000){
+ const controller=new AbortController();let timer;
+ try{
+   return await Promise.race([
+     client.rpc(name,args).abortSignal(controller.signal),
+     new Promise(resolve=>{timer=setTimeout(()=>{
+       resolve({status:0,error:{message:'Request timed out.'}});controller.abort();
+     },timeout);})
+   ]);
+ }catch(error){return {status:0,error:{message:error?.message||'Connection failed.'}};}
+ finally{clearTimeout(timer);}
+}
+async function performSettingsSave(payload,access){
+ // A rejected expired JWT never reached the database. Only that rejection permits
+ // an automatic write retry. A dropped connection may have committed the update.
+ let result=await loanRpc('admin_save_wallet_loan_settings',{p_settings:payload},30000);
+ if(!sameAdmin(access))return {cancelled:true};
+ if(expiredJwt(result)){
+   const {data,error}=await client.auth.refreshSession();
+   if(error||!data?.session?.access_token||data.session.user?.id!==access.userId||!sameAdmin(access))
+     return {error:{message:'Your Admin session expired. Sign in again before saving.'}};
+   result=await loanRpc('admin_save_wallet_loan_settings',{p_settings:payload},30000);
+   if(!sameAdmin(access))return {cancelled:true};
+ }
+ if(!result?.error&&matchesSettings(result?.data,payload))return {confirmed:true,data:result.data};
+ if(!result?.error||uncertainSave(result)){
+   // Read back the authoritative settings, but never replay an ambiguous write.
+   const check=await loanRpc('admin_get_wallet_loan_settings');
+   if(!sameAdmin(access))return {cancelled:true};
+   if(!check?.error&&matchesSettings(check?.data,payload))return {matched:true,data:check.data};
+   return {uncertain:true};
+ }
+ return {error:result.error};
+}
 
 function loadStyle(){if($('#leogoLoanV1Css'))return;const l=document.createElement('link');l.id='leogoLoanV1Css';l.rel='stylesheet';l.href='../css/loans.css?v=loan-v2-1';document.head.appendChild(l);}
 function input(name,label,step='0.01',min='0'){return '<label><span>'+label+'</span><input name="'+name+'" type="number" min="'+min+'" step="'+step+'" required></label>';}
@@ -24,13 +95,15 @@ function ensureUI(){
    '<section class="loan-v2-settings-section"><header><span>TYPE 2</span><h4>Asset Loan</h4></header><div class="loan-v1-switch"><label><input name="asset_applications_enabled" type="checkbox"> <strong>Accept Asset Loan applications</strong></label><small>Asset must be received, inspected and stored at the chosen Pickup Station before approval.</small></div><div class="loan-v1-settings-grid">'+
    input('asset_max_loan_amount_kes','Maximum Asset Loan')+input('asset_loan_to_value_percent','Maximum loan-to-value %')+input('asset_interest_percent','Asset Loan interest %')+input('asset_processing_fee_percent','Asset processing fee %')+input('asset_default_term_days','Default Asset Loan term (days)','1','1')+input('asset_grace_days','Asset grace period (days)','1')+input('asset_overdue_penalty_percent','Asset overdue penalty %')+input('asset_recovery_after_overdue_days','Recovery review after overdue days','1')+
    '</div><p class="loan-v2-sale-note">No asset is sold automatically. After the configured overdue period the item enters Recovery Review; an authorized Admin must separately approve the sale and later record the actual sale proceeds.</p></section>'+
-   '<label class="loan-v1-check"><input name="allow_partial_repayment" type="checkbox"> Allow partial loan repayments</label><div class="loan-v1-actions"><button type="submit">Save Loan Rules</button><span id="adminLoanSettingsStatus"></span></div>'+
+   '<label class="loan-v1-check"><input name="allow_partial_repayment" type="checkbox"> Allow partial loan repayments</label><div class="loan-v1-actions"><button type="submit" disabled>Save Loan Rules</button><span id="adminLoanSettingsStatus" role="status" aria-live="polite"></span></div>'+
  '</form>'+
  '<section><div class="section-title compact"><span>APPLICATIONS</span><h4>Loan Applications & Verification</h4><p>Review identity documents and, for Asset Loans, Pickup Station custody and inspection before approval.</p></div><div id="adminLoanApplicationList" class="loan-v1-list"></div></section>'+
  '<div class="loan-v1-admin-columns"><section><div class="section-title compact"><span>LOAN BOOK</span><h4>Active / Historical Loans</h4></div><div id="adminLoanList" class="loan-v1-list"></div></section><section><div class="section-title compact"><span>REPAYMENTS</span><h4>Repayment Verification</h4></div><div id="adminLoanRepaymentList" class="loan-v1-list"></div></section></div>';
  panel.appendChild(module);
  $('#refreshAdminLoans')?.addEventListener('click',loadAll);
  $('#adminLoanSettings')?.addEventListener('submit',saveSettings);
+ $('#adminLoanSettings')?.addEventListener('input',()=>{if(settingsLoaded&&!settingsSaving)settingsDirty=true;});
+ updateSettingsControls();
  $('#adminLoanApplicationList')?.addEventListener('click',applicationAction);
  $('#adminLoanList')?.addEventListener('click',loanAction);
  $('#adminLoanRepaymentList')?.addEventListener('click',reviewRepayment);
@@ -81,7 +154,7 @@ function render(){
   ['Pending applications',summary.pending_applications],['Active loans',summary.active_loans],['Overdue loans',summary.overdue_loans],['Paid loans',summary.paid_loans],
   ['Principal disbursed',money(summary.principal_disbursed_kes)],['Outstanding',money(summary.outstanding_kes)],['Pending repayments',summary.pending_repayments],['Verified repayments',money(summary.verified_repayments_kes)]
  ].map(([l,v])=>'<article><small>'+l+'</small><strong>'+String(v??0)+'</strong></article>').join('');
- const form=$('#adminLoanSettings');if(form)Object.entries(settings||{}).forEach(([k,v])=>{const el=form.elements[k];if(!el)return;if(el.type==='checkbox')el.checked=Boolean(v);else el.value=v??'';});
+ applySettings();updateSettingsControls();
  renderApplications();
  const loanHost=$('#adminLoanList');if(loanHost)loanHost.innerHTML=loans.length?loans.map(l=>{
    const c=l.collateral;
@@ -93,25 +166,79 @@ function render(){
  const repayHost=$('#adminLoanRepaymentList');if(repayHost)repayHost.innerHTML=repayments.length?repayments.slice(0,50).map(r=>'<article class="loan-v1-card"><header><div><b>'+esc(r.repayment_reference)+'</b><h5>'+esc(r.customer_name||'Customer')+'</h5><small>'+esc(r.loan_reference||'')+'</small></div><strong>'+money(r.amount_kes)+'</strong></header><div class="loan-v1-grid"><div><small>Payment ref</small><b>'+esc(r.payment_reference)+'</b></div><div><small>Status</small><b>'+pretty(r.payment_status)+'</b></div><div><small>Loan outstanding</small><b>'+money(r.loan_outstanding_kes)+'</b></div></div>'+(r.payment_status==='pending'?'<div class="loan-v1-actions"><button type="button" data-repay-review="'+r.id+'" data-decision="verify">Verify</button><button type="button" class="secondary" data-repay-review="'+r.id+'" data-decision="reject">Reject</button></div>':'')+'</article>').join(''):'<div class="loan-v1-empty">No loan repayment submissions yet.</div>';
  patchDashboardLoanMetrics();
 }
-async function loadAll(){
- if(busy)return;busy=true;
- try{
-  const [a,b,c,d,e]=await Promise.all([
-   client.rpc('admin_get_wallet_loan_settings'),client.rpc('admin_wallet_loan_summary'),
-   client.rpc('admin_list_wallet_loan_applications_v2'),client.rpc('admin_list_wallet_loans'),client.rpc('admin_list_wallet_loan_repayments')
-  ]);
-  const error=[a,b,c,d,e].find(x=>x.error)?.error;if(error)throw error;
-  settings=a.data||{};summary=b.data||{};applications=Array.isArray(c.data)?c.data:[];loans=Array.isArray(d.data)?d.data:[];repayments=Array.isArray(e.data)?e.data:[];render();
- }catch(error){const h=$('#adminLoanApplicationList');if(h)h.innerHTML='<div class="loan-v1-empty error">'+esc(error?.message||'Loan module could not load.')+'</div>';}finally{busy=false;}
+function loadAll(){
+ const access=adminAccess();
+ resetSettingsOwner(access);
+ if(!access?.active||!access.userId)return Promise.resolve();
+ if(loadFlight&&sameAdmin(loadFlight.access))return loadFlight.promise;
+ const revision=settingsRevision,flight={access,promise:null};
+ loadFlight=flight;
+ const rules=async()=>{
+   if(settingsSaving)return;
+   const result=await loanRpc('admin_get_wallet_loan_settings');
+   if(!sameAdmin(access)||revision!==settingsRevision||settingsSaving)return;
+   if(result?.error||!completeSettings(result?.data)){
+     if(!settingsLoaded)settingsStatus('Saved loan rules could not load. Select Refresh and try again.');
+     updateSettingsControls();return;
+   }
+   settings=result.data;settingsLoaded=true;
+   applySettings();updateSettingsControls();
+   if(!settingsDirty)settingsStatus('');
+ };
+ const portfolio=async()=>{
+   const results=await Promise.all([
+     loanRpc('admin_wallet_loan_summary'),loanRpc('admin_list_wallet_loan_applications_v2'),
+     loanRpc('admin_list_wallet_loans'),loanRpc('admin_list_wallet_loan_repayments')
+   ]);
+   if(!sameAdmin(access))return;
+   const [b,c,d,e]=results;
+   if(!b.error)summary=b.data||{};
+   if(!c.error)applications=Array.isArray(c.data)?c.data:[];
+   if(!d.error)loans=Array.isArray(d.data)?d.data:[];
+   if(!e.error)repayments=Array.isArray(e.data)?e.data:[];
+   render();
+   if(c.error){const h=$('#adminLoanApplicationList');if(h&&!applications.length)h.innerHTML='<div class="loan-v1-empty error">Loan applications could not load. Select Refresh to retry.</div>';}
+ };
+ flight.promise=Promise.allSettled([rules(),portfolio()]).finally(()=>{if(loadFlight===flight)loadFlight=null;});
+ return flight.promise;
 }
 async function saveSettings(e){
- e.preventDefault();const form=e.currentTarget,st=$('#adminLoanSettingsStatus'),o={};
- ['minimum_total_saved_kes','minimum_saving_days','max_loan_amount_kes','loan_to_savings_ratio','interest_percent','processing_fee_percent','default_term_days','grace_days','overdue_penalty_percent','asset_max_loan_amount_kes','asset_loan_to_value_percent','asset_interest_percent','asset_processing_fee_percent','asset_default_term_days','asset_grace_days','asset_overdue_penalty_percent','asset_recovery_after_overdue_days'].forEach(k=>o[k]=Number(form.elements[k].value));
- o.applications_enabled=form.elements.applications_enabled.checked;
- o.asset_applications_enabled=form.elements.asset_applications_enabled.checked;
- o.allow_partial_repayment=form.elements.allow_partial_repayment.checked;
- st.textContent='Saving…';const {error}=await client.rpc('admin_save_wallet_loan_settings',{p_settings:o});
- st.textContent=error?error.message:'Loan rules saved and audited.';if(!error)await loadAll();
+ e.preventDefault();const form=e.currentTarget;
+ const access=adminAccess();
+ if(settingsSaving)return;
+ if(!sameAdmin(access)||settingsOwner!==access.userId||settingsEpoch!==access.epoch||!settingsLoaded){
+   settingsStatus('Saved loan rules must load under an authorized Admin session before saving. Select Refresh.');return;
+ }
+ if(!form.reportValidity())return;
+ const payload={};
+ for(const k of numberFields){
+   const value=form.elements[k]?.value;
+   if(value==null||String(value).trim()===''||!Number.isFinite(Number(value))){
+     settingsStatus('Enter valid numbers in all loan rule fields.');return;
+   }
+   payload[k]=Number(value);
+ }
+ for(const k of booleanFields)payload[k]=form.elements[k].checked;
+ settingsDirty=true;settingsSaving=true;settingsRevision++;updateSettingsControls();
+ settingsStatus('Saving loan rules…');
+ try{
+   const result=await performSettingsSave(payload,access);
+   if(!sameAdmin(access)||result.cancelled)return;
+   if(result.confirmed||result.matched){
+     settings=result.data;settingsLoaded=true;settingsDirty=false;
+     settingsStatus(result.confirmed?'Loan rules saved and audited.':'Saved loan rules match your entries. The original connection was interrupted.');
+   }else if(result.uncertain){
+     settingsStatus('Save could not be confirmed. Your entries are retained. Check your connection and retry when ready; the uncertain request was not automatically resent.');
+   }else{
+     settingsStatus(result.error?.message||'Loan rules could not be saved. Your entries are retained.');
+   }
+ }catch(error){
+   if(sameAdmin(access))settingsStatus('Save could not be confirmed. Your entries are retained. Check your connection and try again.');
+ }finally{
+   if(sameAdmin(access)){
+     settingsSaving=false;applySettings();updateSettingsControls();
+   }
+ }
 }
 async function openSecure(bucket,path){
  const popup=window.open('about:blank','_blank');
@@ -161,8 +288,13 @@ function init(){
  simulation.src='../js/wallet-loan-simulation.js?v=rent-advance-requests-1';
  document.head.appendChild(simulation);
  loadStyle();ensureUI();
- client.auth.getSession().then(({data})=>{if(data?.session?.user)loadAll();});
- client.auth.onAuthStateChange((_event,session)=>{if(session?.user)setTimeout(loadAll,50);});
+ // The parent Admin UI publishes access only after verifying the account.
+ // Do not restart loan loads or overwrite edits on routine JWT refresh events.
+ document.addEventListener('leogo:admin-access-change',()=>{
+   const access=adminAccess();resetSettingsOwner(access);
+   if(access?.active)loadAll();else render();
+ });
+ if(adminAccess()?.active)loadAll();
  document.addEventListener('click',e=>{
    if(e.target.closest('[data-admin-view="wallet"]'))setTimeout(loadAll,80);
    if(e.target.closest('[data-admin-view="dashboard"]'))setTimeout(patchDashboardLoanMetrics,120);
