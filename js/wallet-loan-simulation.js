@@ -93,9 +93,11 @@
     card.append(details);
     if (record.decision === 'accepted') card.append(action('Download simulation agreement PDF', () => download(record)));
     if (admin && record.decision === 'accepted' && !record.started_at) {
-      card.append(action('Authorize simulation', async () => {
-        await rpc('admin_start_wallet_loan_simulation', { p_offer_id: record.id });
+      card.append(action('Disburse test loan', async () => {
+        if (!window.confirm('Credit the separate test ledger? No spendable funds or actual debt will be created.')) return;
+        const started = await rpc('admin_start_wallet_loan_simulation', { p_offer_id: record.id });
         await load();
+        status.textContent = 'Test loan disbursed on ' + when(started) + '. No actual cash moved.';
       }));
     }
     if (!admin && !record.decision && Date.parse(record.expires_at) > Date.now()) {
@@ -115,6 +117,17 @@
       }));
     }
     if (record.started_at) {
+      const principal = Number(record.snapshot.simulated_net_disbursement_kes ?? record.snapshot.principal_kes);
+      const total = Number(record.snapshot.total_due_kes);
+      const remaining = Number(record.remaining_kes);
+      const receipt = make('section');
+      receipt.className = 'loan-v1-terms';
+      receipt.append(make('strong', remaining === 0 ? 'Test loan fully repaid' : 'Test loan disbursed'),
+        make('p', 'Test credit: ' + money(principal) + ' (not spendable)'),
+        make('p', 'Disbursement recorded: ' + when(record.started_at)),
+        make('p', 'Total due: ' + money(total) + ' · Test repayments recorded: ' + money(total - remaining)),
+        make('p', 'Due date: ' + (record.due_date || 'Not set')));
+      card.append(receipt);
       card.append(make('p', (record.snapshot.loan_type === 'rent_advance' ? 'Separate Rent Advance simulation balance: ' : 'Simulation outstanding: ') + money(record.remaining_kes)));
       if (!admin && record.remaining_kes > 0) {
         const input = make('input');
@@ -123,7 +136,7 @@
         input.step = '0.01';
         input.max = String(record.remaining_kes);
         input.setAttribute('aria-label', 'Simulated repayment amount in Kenya shillings');
-        card.append(input, action('Record simulated repayment', async () => {
+        card.append(input, action('Submit test repayment', async () => {
           if (!input.value || !input.checkValidity()) throw new Error('Enter an amount within the remaining simulation balance.');
           const amount = Number(input.value);
           const pending = repaymentIds.get(record.id);
@@ -194,6 +207,15 @@
         terms: await rpc('get_loan_simulation_terms')
       };
       if (current !== revision) return;
+      if (staging && !admin) {
+        const authorized = await rpc('is_staging_loan_qa_customer');
+        if (current !== revision) return;
+        if (authorized === true) records.append(action('Create KSh 100 synthetic test application', async () => {
+          await rpc('create_staging_savings_loan_qa_application');
+          await load();
+          status.textContent = 'Test application ready for Admin review. Open the normal Loans section to view it.';
+        }));
+      }
       for (const row of result.terms || []) addTerms(row);
       for (const row of result.offers || []) addRecord(row);
       if (rentRequests) {
@@ -274,7 +296,7 @@
   status.setAttribute('role', 'status');
   records = make('div');
   terms = make('div');
-  panel.append(make('h4', 'Loan Agreement Simulation'), make('p', 'Test only. No actual funds are disbursed.'),
+  panel.append(make('h4', 'Loan disbursement & repayment testing'), make('p', 'Test ledger only: approve the application, accept the offer, disburse the test loan, then submit repayments. No real funds or spendable wallet balance are created.'),
     action('Refresh simulation records', load), status, terms);
   if (admin) panel.append(editor());
   if (staging) {
