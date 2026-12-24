@@ -2,6 +2,7 @@
 do $test$
 declare
  u uuid:=gen_random_uuid(); other_user uuid:=gen_random_uuid(); admin_id uuid:=gen_random_uuid();
+ sid uuid:=gen_random_uuid(); challenge_id uuid; otp_code text;
  dep uuid; dup uuid; c uuid; d uuid; wd uuid; statement_id uuid; req uuid:=gen_random_uuid(); statement_req uuid:=gen_random_uuid();
  ref text:=upper(substr(replace(gen_random_uuid()::text,'-',''),1,10));
  ref2 text:=upper(substr(replace(gen_random_uuid()::text,'-',''),1,10));
@@ -10,6 +11,9 @@ declare
 begin
  begin
   insert into auth.users(id,email) values(u,'wallet-qa-'||u||'@example.invalid'),(other_user,'wallet-qa-'||other_user||'@example.invalid'),(admin_id,'wallet-qa-'||admin_id||'@example.invalid');
+  update auth.users set phone='254700000001',phone_confirmed_at=now()-interval '2 days' where id=u;
+  insert into auth.sessions(id,user_id) values(sid,u);
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',u,'session_id',sid)::text,true);
   insert into public.admin_users(user_id,display_name,role,status) values(admin_id,'QA only','super_admin','active');
   insert into public.customer_profiles(user_id,full_name,phone,county,sub_county,estate) values(u,'QA only','+254700000001','Siaya','Alego Usonga','QA');
   perform set_config('request.jwt.claim.sub',u::text,true);
@@ -45,17 +49,26 @@ begin
    if i<5 and data->>'code'<>'invalid_current_pin' then raise exception 'wrong PIN not counted %',data->>'code';end if;
    if i=5 and data->>'code'<>'pin_locked' then raise exception 'PIN change not locked';end if;
   end loop;
-  data:=public.submit_wallet_withdrawal(400,'mpesa','QA','0700000001',req,'4826');
+  execute 'reset role';execute 'set local role service_role';
+  data:=public.wallet_issue_withdrawal_otp(u,sid,400,'mpesa','QA','0700000001',req,'4826');
   if data->>'code'<>'pin_locked' then raise exception 'withdrawal must share PIN lock';end if;
   execute 'reset role';update private.wallet_security_credentials set locked_until=now()-interval '1 minute' where user_id=u;execute 'set local role authenticated';
   data:=public.set_wallet_withdrawal_pin('7381','4826');if data->>'success'<>'true' then raise exception 'PIN change after lock failed %',data->>'code';end if;
-  data:=public.submit_wallet_withdrawal(400,'mpesa','QA','0700000001',req,'7381');
+  execute 'reset role';execute 'set local role service_role';
+  data:=public.wallet_issue_withdrawal_otp(u,sid,400,'mpesa','QA','0700000001',req,'7381');
+  if data->>'code'<>'issued' then raise exception 'withdrawal code issuance failed %',data->>'code';end if;
+  challenge_id:=(data->>'challenge_id')::uuid;otp_code:=data->>'otp';
+  perform public.wallet_mark_withdrawal_otp_sent(u,challenge_id);
+  execute 'reset role';execute 'set local role authenticated';
+  data:=public.confirm_wallet_withdrawal_otp(challenge_id,otp_code);
   if data->>'success'<>'true' then raise exception 'withdrawal submission failed %',data->>'code';end if;
   wd:=(data->>'request_id')::uuid;
-  data:=public.submit_wallet_withdrawal(400,'mpesa','QA','0700000001',req,'7381');
+  data:=public.confirm_wallet_withdrawal_otp(challenge_id,otp_code);
   if data->>'code'<>'already_submitted' or (data->>'request_id')::uuid<>wd then raise exception 'withdrawal retry not idempotent';end if;
-  data:=public.submit_wallet_withdrawal(401,'mpesa','QA','0700000001',req,'7381');
+  execute 'reset role';execute 'set local role service_role';
+  data:=public.wallet_issue_withdrawal_otp(u,sid,401,'mpesa','QA','0700000001',req,'7381');
   if data->>'code'<>'request_details_changed' then raise exception 'changed withdrawal retry accepted';end if;
+  execute 'reset role';execute 'set local role authenticated';
   q:=public.get_wallet_statement_quote(null,null);
   if q->>'code'='wallet_settings_unavailable' then
     data:=public.charge_wallet_statement_download_v2('pdf',true,statement_req,null,null,u,2,null);

@@ -19,7 +19,7 @@ try{
  await page.evaluate(()=>{
   const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   const dt=new Date(today+'T12:00:00+03:00');dt.setUTCDate(dt.getUTCDate()-1);const yesterday=dt.toISOString().slice(0,10);
-  window.fixture={user:{id:'customer-a',email:'fixture@example.invalid'},year:today,charges:[],fee:10,failSnapshot:true,chargeCalls:0};
+  window.fixture={user:{id:'customer-a',email:'fixture@example.invalid'},year:today,charges:[],fee:10,failSnapshot:true,chargeCalls:0,smsCalls:[],confirmCalls:[]};
   const rows=[{id:'l1',created_at:yesterday+'T10:00:00Z',entry_type:'normal_saving',direction:'credit',amount_kes:500,description:'Savings'},{id:'l2',created_at:today+'T01:00:00Z',entry_type:'challenge_saving',direction:'credit',amount_kes:50,description:'Challenge'}];
   const tables={
    wallet_accounts:{user_id:'customer-a',account_status:'active'},wallet_deposit_requests:[],wallet_ledger_entries:rows,
@@ -27,12 +27,22 @@ try{
   };
   const client={
    auth:{getSession:async()=>({data:{session:{user:window.fixture.user}}})},
+   functions:{invoke:async(name,{body})=>{
+     const f=window.fixture;f.smsCalls.push({name,body});
+     if(f.smsCalls.length===1)return {data:{success:false,code:'otp_delivery_unavailable'}};
+     return {data:{success:true,code:'otp_sent',challenge_id:'fixture-challenge',phone_last4:'0001'}};
+    }},
    from(table){const history=table==='wallet_statement_downloads'&&window.fixture.chargeCalls>=2?[{id:'snapshot-a',statement_format:'excel',statement_from:null,statement_to:null,requested_at:today+'T02:00:00Z',fee_amount_kes:20}]:null;const res={data:history??tables[table]??[],error:null};return {select(){return this},eq(){return this},order(){return this},limit(){return this},in(){return this},maybeSingle(){return Promise.resolve(res)},single(){return Promise.resolve(res)},then(resolve){return Promise.resolve(res).then(resolve)}}},
    rpc:async(name,args)=>{
     const f=window.fixture;
     switch(name){
      case 'get_my_wallet_challenge_progress':return {data:{success:true,streak:1,challenges:[{id:'challenge',start_date:yesterday,end_date:today,period_days:7,daily_amount_kes:50,challenge_status:'active',covered:1,pending:1,days:[{challenge_date:yesterday,request_status:'confirmed'},{challenge_date:today,request_status:'pending'}]}]}};
      case 'get_wallet_security_status':return {data:{success:true,pin_is_set:true,pin_locked_until:null}};
+     case 'confirm_wallet_withdrawal_otp':
+      f.confirmCalls.push(args);
+      if(args.p_code!=='567890')return {data:{success:false,code:'invalid_otp'}};
+      return {data:{success:true,code:'submitted',request_id:'fixture-withdrawal'}};
+     case 'submit_wallet_withdrawal':throw new Error('Legacy withdrawal bypass called');
      case 'get_my_wallet_summary':return {data:{success:true,balance:550,cash_balance:550,withdrawable:150,reserved:400,total_saved:550,points:22}};
      case 'get_wallet_statement_quote':return {data:{success:true,transaction_count:2,fee_amount_kes:f.fee}};
      case 'charge_wallet_statement_download_v2':
@@ -84,6 +94,34 @@ try{
  await page.waitForFunction(()=>document.querySelector('#walletStatementStatus').textContent.includes('Previous statement recovered'));
  assert.equal(await page.evaluate(()=>window.fixture.charges.length),3);
  await page.locator('[data-wallet-tab="withdraw"]').click();
+ await page.locator('#walletWithdrawalToggle').click();
+ await page.locator('#walletWithdrawalAmount').fill('100');
+ await page.locator('#walletSettlementMethod').selectOption('mpesa');
+ await page.locator('#walletSettlementName').fill('QA Customer');
+ await page.locator('#walletSettlementNumber').fill('0700000001');
+ await page.locator('#walletWithdrawalConsent').check();
+ await page.locator('#walletWithdrawalPin').fill('4826');
+ await page.locator('#walletWithdrawalForm button[type=submit]').click();
+ await page.waitForFunction(()=>document.querySelector('#walletWithdrawalStatus').textContent.includes('could not be sent safely'));
+ assert.equal(await page.locator('#walletWithdrawalOtpForm').isVisible(),false);
+ assert.equal(await page.locator('#walletWithdrawalPin').inputValue(),'');
+ await page.locator('#walletWithdrawalPin').fill('4826');
+ await page.locator('#walletWithdrawalForm button[type=submit]').click();
+ await page.locator('#walletWithdrawalOtpForm').waitFor({state:'visible'});
+ assert.equal(await page.locator('#walletWithdrawalForm').isVisible(),false);
+ assert.match(await page.locator('#walletWithdrawalOtpSummary').textContent(),/KSh 100.*0001/);
+ assert.equal(await page.evaluate(()=>window.fixture.confirmCalls.length),0);
+ await page.locator('#walletWithdrawalOtpCode').fill('123123');
+ await page.locator('#walletWithdrawalOtpForm button[type=submit]').click();
+ await page.waitForFunction(()=>document.querySelector('#walletWithdrawalOtpStatus').textContent.includes('incorrect'));
+ await page.locator('#walletWithdrawalOtpCode').fill('567890');
+ await page.locator('#walletWithdrawalOtpForm button[type=submit]').click();
+ await page.waitForFunction(()=>document.querySelector('#walletWithdrawalStatus').textContent.includes('Withdrawal authorized and requested'));
+ assert.equal(await page.locator('#walletWithdrawalOtpForm').isVisible(),false);
+ const smsCalls=await page.evaluate(()=>window.fixture.smsCalls);
+ assert.equal(smsCalls.length,2);assert.equal(smsCalls[1].name,'wallet-withdrawal-otp');assert.equal(smsCalls[1].body.amount,100);assert.equal(smsCalls[0].body.request_id,smsCalls[1].body.request_id);
+ const confirmCalls=await page.evaluate(()=>window.fixture.confirmCalls);
+ assert.equal(confirmCalls.length,2);assert.deepEqual(Object.keys(confirmCalls[1]).sort(),['p_challenge','p_code']);
  await page.locator('#walletPinToggle').click();await page.locator('#walletCurrentPin').fill('4826');
  await page.evaluate(()=>document.dispatchEvent(new CustomEvent('leogo:authchange',{detail:{user:null}})));
  assert.equal(await page.locator('#walletCurrentPin').inputValue(),'');
@@ -109,6 +147,6 @@ try{
  await admin.getByRole('button',{name:'Record & continue'}).click();
  await admin.waitForFunction(()=>window.proofArgs?.p_notes.includes('QA87654321'));
  await admin.close();
- console.log('Wallet browser regression passed: challenge history, distinct cash/reservations, quote change, same-request statement recovery, sign-out PIN cleanup, wallet-specific Admin evidence.');
+ console.log('Wallet browser regression passed: challenge history, distinct cash/reservations, quote change, same-request statement recovery, SMS failure and code authorization, sign-out PIN cleanup, wallet-specific Admin evidence.');
 }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
