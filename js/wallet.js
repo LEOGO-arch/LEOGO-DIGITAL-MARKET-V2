@@ -30,6 +30,8 @@
     pinFormStatus: document.getElementById('walletPinFormStatus'),
     currentPinWrap: document.getElementById('walletCurrentPinWrap'),
     statementStatus: document.getElementById('walletStatementStatus'),
+    statementRule: document.querySelector('.wallet-statement-rule'),
+    statementHistory: document.getElementById('walletStatementHistory'),
     statementTransactionCount: document.getElementById('walletStatementTransactionCount'),
     statementFee: document.getElementById('walletStatementFee'),
     statementConsent: document.getElementById('walletStatementConsent'),
@@ -61,6 +63,12 @@
 
   let currentUser = null;
   let currentChallenge = null;
+  let challengeHistory = [];
+  let challengeStreak = 0;
+  let walletReady = false;
+  let statementBusy = false;
+  let statementQuote = null;
+  let statementHistory = [];
   let depositRequests = [];
   let ledgerEntries = [];
   let loanApplications = [];
@@ -146,7 +154,7 @@
     invalid_current_pin: 'The current withdrawal PIN is incorrect.',
     pin_not_set: 'Create your withdrawal PIN before submitting a withdrawal.',
     invalid_pin: 'The withdrawal PIN is incorrect.',
-    pin_locked: 'Withdrawal PIN is locked for 30 minutes after five incorrect attempts.',
+    pin_locked: 'PIN changes and withdrawals are locked for 30 minutes after five incorrect attempts.',
     wallet_not_active: 'Your wallet account is not active. Please contact LEOGO customer care.',
     profile_phone_required: 'Add a phone number to your customer profile before requesting a withdrawal.',
     invalid_amount: 'Enter a valid withdrawal amount.',
@@ -154,7 +162,13 @@
     consent_required: 'Tick the confirmation box before downloading your statement.',
     no_transactions: 'There are no confirmed wallet transactions available for a statement.',
     insufficient_statement_balance: 'Your available wallet balance is not enough to pay the statement download charge.',
-    invalid_statement_period: 'The statement start date must be before the end date.'
+    invalid_statement_period: 'The statement start date must be before the end date.',
+    statement_quote_changed: 'The statement price or transaction count changed. Review the new quote before authorizing.',
+    request_details_changed: 'The previous request used different details. Review your history before making another request.',
+    refresh_required: 'Refresh LEOGO to use the secure statement download.',
+    statement_not_found: 'The saved statement is unavailable for this account.',
+    legacy_statement: 'This is an older statement request. Contact customer care before paying again.',
+    wallet_settings_unavailable: 'Wallet statement fees are not configured. Contact LEOGO customer care; no charge was made.'
   }[code] || 'The secure wallet request could not be completed. Please try again.');
 
   const runOnce = async (form, task) => {
@@ -196,14 +210,15 @@
       reserved: Number(walletSummary.reserved || 0),
       points: Number(walletSummary.points || 0),
       totalSaved: Number(walletSummary.total_saved || 0),
-      streak
+      streak: challengeStreak
     };
   };
 
   const renderSummary = () => {
     const totals = calculateTotals();
-    [elements.available, elements.dashboard, elements.checkout, elements.checkoutAvailable].forEach((element) => {
-      if (element) element.textContent = money(totals.balance);
+    if (elements.available) elements.available.textContent = money(totals.balance);
+    [elements.dashboard,elements.checkout,elements.checkoutAvailable].forEach(element=>{
+      if(element)element.textContent=money(totals.withdrawable);
     });
     if (elements.totalSaved) elements.totalSaved.textContent = money(totals.totalSaved);
     if (elements.withdrawable) elements.withdrawable.textContent = money(totals.withdrawable);
@@ -216,8 +231,9 @@
     if (elements.eligibility) {
       elements.eligibility.textContent = openLoan ? 'Under review' : (totals.totalSaved > 0 ? 'History building' : 'Not assessed');
     }
-    const transactionCount = Number(walletSummary.statement_transaction_count || 0);
-    const statementFee = Number(walletSummary.statement_download_fee || 0);
+    const transactionCount = Number(statementQuote?.count || 0);
+    const statementFee = Number(statementQuote?.fee || 0);
+    if(elements.statementRule)elements.statementRule.textContent=`${money(walletSettings.statement_fee_per_200_kes)} per group of up to 200 billable transactions. Loyalty points and Shopping Vouchers remain non-withdrawable; cash and reward movements are reported separately.`;
     if (elements.statementTransactionCount) {
       elements.statementTransactionCount.textContent = `${numberFormat(transactionCount)} ${transactionCount === 1 ? 'transaction' : 'transactions'}`;
     }
@@ -227,8 +243,8 @@
         ? `I authorize LEOGO to deduct ${money(statementFee)} from my wallet before this statement is downloaded.`
         : 'A statement download becomes available after your first confirmed wallet transaction.';
     }
-    const canDownload = Boolean(currentUser && transactionCount > 0 && elements.statementConsent?.checked);
-    if (elements.statementConsent) elements.statementConsent.disabled = !currentUser || transactionCount === 0;
+    const canDownload = Boolean(currentUser && walletReady && statementQuote && !statementBusy && transactionCount > 0 && elements.statementConsent?.checked);
+    if (elements.statementConsent) elements.statementConsent.disabled = !currentUser || !walletReady || !statementQuote || statementBusy || transactionCount === 0;
     if (elements.downloadExcel) elements.downloadExcel.disabled = !canDownload;
     if (elements.downloadPdf) elements.downloadPdf.disabled = !canDownload;
   };
@@ -243,8 +259,10 @@
       : (walletSecurity.pin_is_set ? 'PIN active' : 'Not created');
     elements.pinToggle.textContent = walletSecurity.pin_is_set ? 'Change PIN' : 'Create PIN';
     if (elements.currentPinWrap) elements.currentPinWrap.hidden = !walletSecurity.pin_is_set;
+    elements.pinToggle.disabled = Boolean(currentUser && (!walletReady || locked));
     if (elements.withdrawalToggle) {
       elements.withdrawalToggle.textContent = walletSecurity.pin_is_set ? 'Request Withdrawal' : 'Create PIN to Withdraw';
+      elements.withdrawalToggle.disabled = Boolean(currentUser && (!walletReady || locked));
     }
   };
 
@@ -391,6 +409,20 @@
   const renderChallenge = () => {
     if (!elements.challengeCalendar || !elements.challengeSummary) return;
     elements.challengeCalendar.replaceChildren();
+    const historyHost=document.getElementById('walletChallengeHistory');
+    if(historyHost){
+      historyHost.replaceChildren();
+      if(challengeHistory.length){
+        const title=document.createElement('h5');title.textContent='Recent challenge goals';historyHost.append(title);
+        for(const c of challengeHistory){
+          const row=document.createElement('p');
+          const progress=Number(c.covered||0);
+          const status=c.challenge_status==='cancelled'?'Cancelled':progress===Number(c.period_days)?'Goal reached':c.challenge_status==='active'?'Active':'Ended';
+          row.textContent=`${c.start_date} to ${c.end_date} · ${status} · ${progress}/${c.period_days} covered · ${money(progress*Number(c.daily_amount_kes))} verified of ${money(Number(c.period_days)*Number(c.daily_amount_kes))}`;
+          historyHost.append(row);
+        }
+      }
+    }
     if (!currentChallenge) {
       if (elements.challengePaymentForm) elements.challengePaymentForm.hidden = true;
       elements.challengeSummary.textContent = currentUser
@@ -398,8 +430,7 @@
         : 'Log in to create and track a daily saving challenge.';
       return;
     }
-    const requests = depositRequests.filter((request) => request.challenge_id === currentChallenge.id);
-    const paymentByDate = new Map(requests.map((request) => [request.challenge_date, request]));
+    const paymentByDate = new Map((currentChallenge.days || []).map(request=>[request.challenge_date,request]));
     const today = localDateKey();
     let covered = 0;
     let pending = 0;
@@ -442,7 +473,7 @@
       button.append(day, dateLabel, stateLabel);
       elements.challengeCalendar.append(button);
     }
-    elements.challengeSummary.textContent = `${money(currentChallenge.daily_amount_kes)} daily for ${currentChallenge.period_days} days · Covered: ${covered} · Pending: ${pending} · Missed: ${missed} (${money(missed * Number(currentChallenge.daily_amount_kes))} negative)`;
+    elements.challengeSummary.textContent = `${money(currentChallenge.daily_amount_kes)} daily for ${currentChallenge.period_days} days · Covered: ${covered} · Pending: ${pending} · Missed: ${missed} (${money(missed * Number(currentChallenge.daily_amount_kes))} of target not saved; not a debt)`;
     const selectedKey = document.getElementById('walletSelectedChallengeKey')?.value;
     const defaultKey = payableDates.includes(today) ? today : payableDates[0];
     if (defaultKey) {
@@ -452,7 +483,51 @@
     }
   };
 
+  const resetWalletForms=()=>{
+    [elements.savingForm,elements.challengeForm,elements.challengePaymentForm,elements.pinForm,elements.withdrawalForm].forEach(form=>form?.reset());
+    if(elements.pinForm)elements.pinForm.hidden=true;
+    if(elements.withdrawalForm)elements.withdrawalForm.hidden=true;
+    if(elements.withdrawalForm)delete elements.withdrawalForm.dataset.requestId;
+    if(elements.statementFrom)elements.statementFrom.value='';
+    if(elements.statementTo)elements.statementTo.value='';
+    const start=document.getElementById('walletChallengeStart');if(start)start.value=localDateKey();
+    [elements.savingStatus,elements.challengeStatus,elements.challengePaymentStatus,elements.pinFormStatus,elements.withdrawalStatus,elements.statementStatus].forEach(e=>setMessage(e));
+  };
+  const renderStatementHistory=()=>{
+    const host=elements.statementHistory;if(!host)return;
+    host.replaceChildren();
+    const heading=document.createElement('h5');heading.textContent='Previously requested statements';host.append(heading);
+    if(!statementHistory.length){const msg=document.createElement('p');msg.textContent=currentUser?'No saved statement requests yet.':'Sign in to view previous statements.';host.append(msg);return;}
+    for(const record of statementHistory){
+      const row=document.createElement('div');row.className='wallet-statement-preview-row';
+      const info=document.createElement('div');const title=document.createElement('strong');title.textContent=String(record.statement_format).toUpperCase()+' · '+(record.statement_from||'Account opening')+' to '+(record.statement_to||'Present');
+      const detail=document.createElement('small');detail.textContent=kenyaDateTime(record.requested_at)+' · Prior fee '+money(record.fee_amount_kes);
+      info.append(title,detail);
+      const action=document.createElement('button');action.type='button';action.textContent='Recover without new fee';
+      action.addEventListener('click',async()=>{
+        if(!currentUser||statementBusy)return;
+        const ownerId=currentUser.id;
+        const context={ownerId,customer:currentUser.user_metadata?.full_name||currentUser.user_metadata?.name||currentUser.email||'LEOGO Customer',fromValue:record.statement_from||'',toValue:record.statement_to||''};
+        statementBusy=true;action.disabled=true;renderSummary();
+        try{
+          const rows=await fetchStatementSnapshot(record.id,ownerId);
+          if(!rows.length)throw new Error('This older statement has no recoverable saved snapshot. Contact LEOGO customer care; no new fee was charged.');
+          assertStatementOwner(ownerId);
+          if(record.statement_format==='excel')downloadStatementExcel(rows,context);
+          else await downloadStatementPdf(rows,null,context);
+          if(currentUser?.id===ownerId)setMessage(elements.statementStatus,'Previous statement recovered. No new fee was charged.','success');
+        }catch(error){if(currentUser?.id===ownerId)setMessage(elements.statementStatus,friendlyError(error),'error');}
+        finally{statementBusy=false;action.disabled=false;renderSummary();}
+      });
+      row.append(info,action);host.append(row);
+    }
+  };
   const clearWallet = () => {
+    walletReady=false;
+    statementQuote=null;
+    statementHistory=[];
+    challengeHistory=[];
+    challengeStreak=0;
     currentChallenge = null;
     depositRequests = [];
     ledgerEntries = [];
@@ -469,6 +544,7 @@
     renderSummary();
     renderTransactions();
     renderStatementPreview();
+    renderStatementHistory();
     renderChallenge();
     renderWithdrawals();
     renderPinSecurity();
@@ -480,24 +556,35 @@
       ++loadVersion;
       ++statementQuoteVersion;
       currentUser = null;
+      resetWalletForms();
       clearWallet();
       return;
     }
+    if(currentUser?.id!==user.id){
+      ++statementQuoteVersion;
+      currentUser=null;
+      resetWalletForms();
+      clearWallet();
+    }
     currentUser = user;
+    walletReady=false;
+    statementQuote=null;
+    renderSummary();
     const version = ++loadVersion;
     setBadge('LOADING SECURE DATA', 'loading');
     let accountResults;
     try {
       accountResults = await Promise.all([
       client.from('wallet_accounts').select('user_id,account_status,opened_at').eq('user_id', user.id).maybeSingle(),
-      client.from('wallet_challenges').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(10),
+      client.rpc('get_my_wallet_challenge_progress'),
       client.from('wallet_deposit_requests').select('*').eq('user_id', user.id).order('submitted_at', { ascending: false }).limit(200),
       client.from('wallet_ledger_entries').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(200),
       client.from('wallet_loan_applications').select('*').eq('user_id', user.id).order('submitted_at', { ascending: false }).limit(50),
       client.from('wallet_withdrawal_requests').select('*').eq('user_id', user.id).order('submitted_at', { ascending: false }).limit(50),
       client.from('wallet_settings').select('maintenance_fee_kes,reward_minimum_spend_kes,reward_rate,statement_fee_per_200_kes').eq('id', 1).single(),
       client.rpc('get_wallet_security_status'),
-      client.rpc('get_my_wallet_summary')
+      client.rpc('get_my_wallet_summary'),
+      client.from('wallet_statement_downloads').select('id,statement_format,statement_from,statement_to,requested_at,fee_amount_kes').eq('user_id',user.id).order('requested_at',{ascending:false}).limit(20)
       ]);
     } catch (error) {
       if (version === loadVersion && currentUser?.id === user.id) {
@@ -507,16 +594,22 @@
       }
       return;
     }
-    const [accountsResult, challengesResult, depositsResult, ledgerResult, loansResult, withdrawalsResult, settingsResult, securityResult, summaryResult] = accountResults;
+    const [accountsResult, challengesResult, depositsResult, ledgerResult, loansResult, withdrawalsResult, settingsResult, securityResult, summaryResult, historyResult] = accountResults;
     if (version !== loadVersion || currentUser?.id !== user.id) return;
     const error = [accountsResult, challengesResult, depositsResult, ledgerResult, loansResult, withdrawalsResult, settingsResult, securityResult, summaryResult].find((result) => result.error)?.error;
     if (error) {
+      clearWallet();
       setBadge('CONNECTION ERROR');
       setMessage(elements.savingStatus, friendlyError(error), 'error');
       return;
     }
+    if(!challengesResult.data?.success || !summaryResult.data?.success || !securityResult.data?.success){
+      clearWallet();setBadge('CONNECTION ERROR');return;
+    }
     const account = accountsResult.data;
-    currentChallenge = (challengesResult.data || []).find((challenge) => challenge.challenge_status === 'active') || null;
+    challengeHistory=challengesResult.data.challenges||[];
+    challengeStreak=Number(challengesResult.data.streak||0);
+    currentChallenge = challengeHistory.find((challenge) => challenge.challenge_status === 'active') || null;
     depositRequests = depositsResult.data || [];
     ledgerEntries = ledgerResult.data || [];
     loanApplications = loansResult.data || [];
@@ -538,29 +631,35 @@
       savingsChallengeDestination = challengeDestinationResult.error ? null : challengeDestinationResult.data;
     }
     // Source labels are display-only. Failures never block saving/withdrawal history.
-    const rewardResult=await client.from('wallet_shopping_rewards')
-      .select('id,credit_source').eq('user_id',user.id)
-      .order('credited_at',{ascending:false}).limit(1000);
-    if(version!==loadVersion||currentUser?.id!==user.id)return;
-    if(!rewardResult.error)rewardCreditSources=new Map(
-      (rewardResult.data||[]).map(row=>[row.id,row.credit_source]));
+    try{
+      const rewardResult=await client.from('wallet_shopping_rewards')
+        .select('id,credit_source').eq('user_id',user.id)
+        .order('credited_at',{ascending:false}).limit(1000);
+      if(version!==loadVersion||currentUser?.id!==user.id)return;
+      if(!rewardResult.error)rewardCreditSources=new Map((rewardResult.data||[]).map(row=>[row.id,row.credit_source]));
+    }catch(_){if(version!==loadVersion||currentUser?.id!==user.id)return;}
+    statementHistory=historyResult.error?[]:(historyResult.data||[]);
+    walletReady=true;
     walletSecurity = securityResult.data?.success ? securityResult.data : { pin_is_set: false, pin_locked_until: null };
     walletSummary = summaryResult.data?.success ? summaryResult.data : walletSummary;
     setBadge(account?.account_status === 'frozen' ? 'ACCOUNT FROZEN' : 'LIVE & SECURE', account?.account_status === 'frozen' ? '' : 'live');
     renderSummary();
     renderTransactions();
     renderStatementPreview();
+    renderStatementHistory();
     renderChallenge();
     renderWithdrawals();
     renderPinSecurity();
     renderSavingsTill();
+    await refreshStatementQuote();
   };
 
   elements.savingForm?.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!currentUser || !elements.savingForm.reportValidity()) return;
+    if (!currentUser || !walletReady || !elements.savingForm.reportValidity()) return;
     runOnce(elements.savingForm, async () => {
-      if (!destinationNumber(walletDepositDestination)) {
+      const operationOwner=currentUser.id;
+      if (!destinationNumber(walletDepositDestination) || (walletDepositDestination?.account_type==='mpesa_paybill'&&!walletDepositDestination.account_number)) {
         setMessage(elements.savingStatus, 'Wallet deposits are temporarily unavailable because Admin has not assigned an active payment account.', 'error');
         return;
       }
@@ -576,6 +675,7 @@
         p_amount_kes: amount,
         p_payment_reference: reference
       });
+      if(currentUser?.id!==operationOwner)return;
       if (error) {
         setMessage(elements.savingStatus, friendlyError(error), 'error');
         return;
@@ -588,8 +688,9 @@
 
   elements.challengeForm?.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!currentUser || !elements.challengeForm.reportValidity()) return;
+    if (!currentUser || !walletReady || !elements.challengeForm.reportValidity()) return;
     runOnce(elements.challengeForm, async () => {
+      const operationOwner=currentUser.id;
       const amount = Number(document.getElementById('walletChallengeAmount')?.value || 0);
       const startDate = document.getElementById('walletChallengeStart')?.value;
       const days = Number(document.getElementById('walletChallengeDays')?.value || 0);
@@ -599,6 +700,7 @@
         p_start_date: startDate,
         p_period_days: days
       });
+      if(currentUser?.id!==operationOwner)return;
       if (error) {
         setMessage(elements.challengeStatus, friendlyError(error), 'error');
         return;
@@ -640,9 +742,10 @@
 
   elements.challengePaymentForm?.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!currentUser || !currentChallenge || !elements.challengePaymentForm.reportValidity()) return;
+    if (!currentUser || !walletReady || !currentChallenge || !elements.challengePaymentForm.reportValidity()) return;
     runOnce(elements.challengePaymentForm, async () => {
-      if (!destinationNumber(savingsChallengeDestination)) {
+      const operationOwner=currentUser.id;
+      if (!destinationNumber(savingsChallengeDestination) || (savingsChallengeDestination?.account_type==='mpesa_paybill'&&!savingsChallengeDestination.account_number)) {
         setMessage(elements.challengePaymentStatus, 'Savings Challenge payments are temporarily unavailable because Admin has not assigned an active payment account.', 'error');
         return;
       }
@@ -659,6 +762,7 @@
         p_challenge_date: challengeDate,
         p_payment_reference: reference
       });
+      if(currentUser?.id!==operationOwner)return;
       if (error) {
         setMessage(elements.challengePaymentStatus, friendlyError(error), 'error');
         return;
@@ -672,8 +776,9 @@
 
   elements.loanForm?.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!currentUser || !elements.loanForm.reportValidity()) return;
+    if (!currentUser || !walletReady || !elements.loanForm.reportValidity()) return;
     runOnce(elements.loanForm, async () => {
+      const operationOwner=currentUser.id;
       const amount = Number(document.getElementById('walletLoanAmount')?.value || 0);
       const purpose = document.getElementById('walletLoanPurpose')?.value.trim();
       const consent = document.getElementById('walletLoanConsent')?.checked;
@@ -687,6 +792,7 @@
         p_purpose: purpose,
         p_consent_accepted: true
       });
+      if(currentUser?.id!==operationOwner)return;
       if (error) {
         setMessage(elements.loanStatus, friendlyError(error), 'error');
         return;
@@ -714,8 +820,9 @@
 
   elements.pinForm?.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!currentUser || !elements.pinForm.reportValidity()) return;
+    if (!currentUser || !walletReady || !elements.pinForm.reportValidity()) return;
     runOnce(elements.pinForm, async () => {
+      const operationOwner=currentUser.id;
       const currentPin = document.getElementById('walletCurrentPin')?.value || null;
       const newPin = document.getElementById('walletNewPin')?.value || '';
       const confirmPin = document.getElementById('walletConfirmPin')?.value || '';
@@ -732,11 +839,14 @@
         p_new_pin: newPin,
         p_current_pin: currentPin
       });
+      if(currentUser?.id!==operationOwner)return;
       if (error) {
         setMessage(elements.pinFormStatus, friendlyError(error), 'error');
         return;
       }
       if (!data?.success) {
+        elements.pinForm.reset();
+        if(data?.code==='pin_locked')await loadWallet(currentUser);
         setMessage(elements.pinFormStatus, walletCodeMessage(data?.code), 'error');
         return;
       }
@@ -768,7 +878,7 @@
 
   elements.withdrawalForm?.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!currentUser || !elements.withdrawalForm.reportValidity()) return;
+    if (!currentUser || !walletReady || !elements.withdrawalForm.reportValidity()) return;
     runOnce(elements.withdrawalForm, async () => {
       const amount = Number(document.getElementById('walletWithdrawalAmount')?.value || 0);
       const method = document.getElementById('walletSettlementMethod')?.value;
@@ -788,8 +898,12 @@
       }
 
       setMessage(elements.withdrawalStatus, 'Sending your secure withdrawal request…');
-      const requestId = elements.withdrawalForm.dataset.requestId || crypto.randomUUID();
+      const ownerId=currentUser.id;
+      const retryKey='leogo-wallet-withdrawal-v2:'+ownerId;
+      let cachedId=null;try{cachedId=localStorage.getItem(retryKey);}catch(_){}
+      const requestId = cachedId || elements.withdrawalForm.dataset.requestId || crypto.randomUUID();
       elements.withdrawalForm.dataset.requestId = requestId;
+      try{localStorage.setItem(retryKey,requestId);}catch(_){};
       const { data, error } = await client.rpc('submit_wallet_withdrawal', {
         p_amount_kes: amount,
         p_settlement_method: method,
@@ -798,16 +912,22 @@
         p_client_request_id: requestId,
         p_pin: pin
       });
+      if(currentUser?.id!==ownerId)return;
+      document.getElementById('walletWithdrawalPin').value='';
       if (error) {
         setMessage(elements.withdrawalStatus, friendlyError(error), 'error');
         return;
       }
       if (!data?.success) {
+        if(data?.code==='request_details_changed'){
+          try{localStorage.removeItem(retryKey);}catch(_){}
+          delete elements.withdrawalForm.dataset.requestId;
+          await loadWallet(currentUser);
+        }else if(data?.code==='pin_locked')await loadWallet(currentUser);
         setMessage(elements.withdrawalStatus, walletCodeMessage(data?.code), 'error');
-        if (data?.code === 'pin_locked') await loadWallet(currentUser);
         return;
       }
-
+      try{localStorage.removeItem(retryKey);}catch(_){}
       elements.withdrawalForm.reset();
       delete elements.withdrawalForm.dataset.requestId;
       setMessage(elements.withdrawalStatus, 'Withdrawal request sent. Admin/Staff will call your profile phone number before approval.', 'success');
@@ -815,61 +935,53 @@
     });
   });
 
-  const fetchStatementLedger = async () => {
-    const ownerId=currentUser?.id;
-    if(!ownerId)throw new Error('Sign in to view this statement.');
-    const entries = [];
-    const pageSize = 1000;
-    for (let offset = 0; ; offset += pageSize) {
-      const { data, error } = await client
-        .from('wallet_ledger_entries')
-        .select('*')
-        .eq('user_id', ownerId)
-        .order('created_at', { ascending: true })
-        .range(offset, offset + pageSize - 1);
-      if (error) throw error;
-      if(currentUser?.id!==ownerId)throw new Error('Wallet session changed. Sign in and retry.');
-      entries.push(...(data || []));
-      if (!data || data.length < pageSize) break;
-    }
-    // Classify each credited reward without creating separate loyalty and voucher wallets.
-    const {data:rewardCredits,error:rewardError}=await client.from('wallet_shopping_rewards')
-      .select('id,credit_source').eq('user_id',ownerId)
-      .order('credited_at',{ascending:false}).limit(1000);
+  const assertStatementOwner=(ownerId)=>{
     if(currentUser?.id!==ownerId)throw new Error('Wallet session changed. Sign in and retry.');
-    if(!rewardError)rewardCreditSources=new Map(
-      (rewardCredits||[]).map(row=>[row.id,row.credit_source]));
+  };
+  const fetchStatementSnapshot = async (downloadId,ownerId) => {
+    const entries=[];
+    const pageSize=500;
+    for(let offset=0;;offset+=pageSize){
+      assertStatementOwner(ownerId);
+      const {data,error}=await client.rpc('get_wallet_statement_snapshot_page',{p_download_id:downloadId,p_offset:offset,p_limit:pageSize});
+      assertStatementOwner(ownerId);
+      if(error)throw error;
+      if(!data?.success)throw new Error(walletCodeMessage(data?.code));
+      const rows=data.records||[];
+      entries.push(...rows);
+      if(rows.length<pageSize)break;
+    }
     return entries;
   };
 
   let statementQuoteVersion = 0;
+  const statementPeriod=()=>({fromValue:elements.statementFrom?.value||'',toValue:elements.statementTo?.value||''});
   const refreshStatementQuote = async () => {
-    if (!currentUser) return;
-    const version = ++statementQuoteVersion;
-    if (elements.statementConsent) elements.statementConsent.checked = false;
+    if(!currentUser||!walletReady)return;
+    const ownerId=currentUser.id;
+    const period=statementPeriod();
+    const version=++statementQuoteVersion;
+    statementQuote=null;
+    if(elements.statementConsent)elements.statementConsent.checked=false;
     renderSummary();
-    if (elements.statementTransactionCount) elements.statementTransactionCount.textContent = 'Calculating…';
-    if (elements.statementFee) elements.statementFee.textContent = 'Calculating…';
-    const { data, error } = await client.rpc('get_wallet_statement_quote', {
-      p_statement_from: elements.statementFrom?.value || null,
-      p_statement_to: elements.statementTo?.value || null
-    });
-    if (version !== statementQuoteVersion || !currentUser) return;
-    if (error || !data?.success) {
-      setMessage(elements.statementStatus, error ? friendlyError(error) : walletCodeMessage(data?.code), 'error');
-      walletSummary.statement_transaction_count = 0;
-      walletSummary.statement_download_fee = 0;
-    } else {
-      walletSummary.statement_transaction_count = Number(data.transaction_count || 0);
-      walletSummary.statement_download_fee = Number(data.fee_amount_kes || 0);
+    if(elements.statementTransactionCount)elements.statementTransactionCount.textContent='Calculating…';
+    if(elements.statementFee)elements.statementFee.textContent='Calculating…';
+    try{
+      const {data,error}=await client.rpc('get_wallet_statement_quote',{p_statement_from:period.fromValue||null,p_statement_to:period.toValue||null});
+      if(version!==statementQuoteVersion||currentUser?.id!==ownerId)return;
+      if(error||!data?.success)throw error||new Error(walletCodeMessage(data?.code));
+      statementQuote={ownerId,...period,count:Number(data.transaction_count||0),fee:Number(data.fee_amount_kes||0)};
       setMessage(elements.statementStatus);
+    }catch(error){
+      if(version!==statementQuoteVersion||currentUser?.id!==ownerId)return;
+      setMessage(elements.statementStatus,friendlyError(error),'error');
     }
     renderSummary();
   };
 
-  const statementData = (statementEntries) => {
-    const fromValue=document.getElementById('walletStatementFrom')?.value;
-    const toValue=document.getElementById('walletStatementTo')?.value;
+  const statementData = (statementEntries,period=null) => {
+    const fromValue=period?period.fromValue:document.getElementById('walletStatementFrom')?.value;
+    const toValue=period?period.toValue:document.getElementById('walletStatementTo')?.value;
     const fromDate=fromValue?new Date(`${fromValue}T00:00:00+03:00`):null;
     const toDate=toValue?new Date(`${toValue}T23:59:59.999+03:00`):null;
     if(fromDate&&toDate&&fromDate>toDate)throw new Error('Statement start date must precede end date.');
@@ -910,7 +1022,7 @@
     try{statement=statementData(ledgerEntries);}
     catch(error){host.textContent=error?.message||'Choose valid statement dates.';return;}
     const rows=statement.rows.slice(-20).reverse();
-    if(!rows.length){host.textContent='No confirmed transactions in the selected period.';return;}
+    if(!rows.length){host.textContent='No entries in the recent preview for these dates. The quoted download covers the full selected period.';return;}
     const heading=document.createElement('p');
     heading.textContent='Current verified savings cash: '+money(walletSummary.cash_balance??walletSummary.balance)+
       ' · Current loyalty & Shopping Vouchers: '+Number(walletSummary.points||0).toFixed(2)+' points';
@@ -958,10 +1070,11 @@
     .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;').replaceAll("'", '&apos;');
 
-  const downloadStatementExcel = (statementEntries) => {
-    const statement=statementData(statementEntries);
+  const downloadStatementExcel = (statementEntries,context) => {
+    assertStatementOwner(context.ownerId);
+    const statement=statementData(statementEntries,context);
     if(!statement.rows.length)throw new Error('There are no confirmed wallet transactions in the selected period.');
-    const customer=currentUser?.user_metadata?.full_name||currentUser?.user_metadata?.name||currentUser?.email||'LEOGO Customer';
+    const customer=context.customer;
     const cols=['Date','Type','Description / source','Reference','Cash credit (KSh)',
       'Cash debit (KSh)','Rewards credit (points)','Rewards debit (points)',
       'Cash balance (KSh)','Loyalty + voucher balance (points)'];
@@ -981,12 +1094,14 @@
 
   const pdfEscape = (value) => String(value ?? '').replace(/[^\x20-\x7E]/g, '?').replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)');
 
-  const downloadStatementPdf = async (statementEntries, financialSnapshot) => {
-    const statement=statementData(statementEntries);
+  const downloadStatementPdf = async (statementEntries, financialSnapshot,context) => {
+    assertStatementOwner(context.ownerId);
+    const statement=statementData(statementEntries,context);
     if(!statement.rows.length)throw new Error('There are no confirmed wallet transactions in the selected period.');
-    const customer=currentUser?.user_metadata?.full_name||currentUser?.user_metadata?.name||currentUser?.email||'LEOGO Customer';
+    const customer=context.customer;
     if(window.leogoWalletStatementPdf?.generate){
       const blob=await window.leogoWalletStatementPdf.generate({statement,customer,prettyStatus,kenyaDateTime,financialSnapshot});
+      assertStatementOwner(context.ownerId);
       saveDownload(blob,`LEOGO-Wallet-Statement-${localDateKey()}.pdf`);
       return;
     }
@@ -1045,67 +1160,79 @@
     pdf+=`xref\n0 ${objects.length}\n0000000000 65535 f \n`;
     for(let i=1;i<objects.length;i++)pdf+=`${String(offsets[i]).padStart(10,'0')} 00000 n \n`;
     pdf+=`trailer\n<< /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+    assertStatementOwner(context.ownerId);
     saveDownload(new Blob([pdf],{type:'application/pdf'}),`LEOGO-Wallet-Statement-${localDateKey()}.pdf`);
   };
 
   const runStatementDownload = async (button, format) => {
-    if (!currentUser) return;
-    if (!elements.statementConsent?.checked) {
-      setMessage(elements.statementStatus, walletCodeMessage('consent_required'), 'error');
-      return;
-    }
-    button.disabled = true;
-    if (elements.downloadExcel) elements.downloadExcel.disabled = true;
-    if (elements.downloadPdf) elements.downloadPdf.disabled = true;
-    const originalText = button.textContent;
-    button.textContent = 'Preparing…';
-    try {
-      setMessage(elements.statementStatus, 'Preparing your statement and confirming the wallet deduction…');
-      const statementEntries = await fetchStatementLedger();
+    if(!currentUser||!walletReady||statementBusy)return;
+    if(!elements.statementConsent?.checked){setMessage(elements.statementStatus,walletCodeMessage('consent_required'),'error');return;}
+    const quote=statementQuote;
+    const ownerId=currentUser.id;
+    const period=statementPeriod();
+    if(!quote||quote.ownerId!==ownerId||quote.fromValue!==period.fromValue||quote.toValue!==period.toValue){await refreshStatementQuote();return;}
+    const context={...period,ownerId,customer:currentUser.user_metadata?.full_name||currentUser.user_metadata?.name||currentUser.email||'LEOGO Customer'};
+    const retryKey='leogo-wallet-statement-v2:'+ownerId+':'+format+':'+period.fromValue+':'+period.toValue;
+    let cachedId=null;try{cachedId=localStorage.getItem(retryKey);}catch(_){}
+    const signature=format+'|'+ownerId+'|'+period.fromValue+'|'+period.toValue;
+    if(button.dataset.requestSignature!==signature)delete button.dataset.requestId;
+    const requestId=cachedId||button.dataset.requestId||crypto.randomUUID();
+    button.dataset.requestId=requestId;button.dataset.requestSignature=signature;
+    try{localStorage.setItem(retryKey,requestId);}catch(_){}
+    statementBusy=true;
+    if(elements.statementFrom)elements.statementFrom.disabled=true;
+    if(elements.statementTo)elements.statementTo.disabled=true;
+    renderSummary();
+    const originalText=button.textContent;button.textContent='Preparing…';
+    let charged=false;
+    try{
+      setMessage(elements.statementStatus,'Confirming the authorized statement quote…');
+      assertStatementOwner(ownerId);
+      const {data,error}=await client.rpc('charge_wallet_statement_download_v2',{
+        p_statement_format:format,p_consent_confirmed:true,p_client_request_id:requestId,
+        p_statement_from:period.fromValue||null,p_statement_to:period.toValue||null,
+        p_expected_user_id:ownerId,p_expected_count:quote.count,p_expected_fee:quote.fee
+      });
+      assertStatementOwner(ownerId);
+      if(error)throw error;
+      if(!data?.success){
+        if(data?.code==='statement_quote_changed'){
+          await refreshStatementQuote();
+          setMessage(elements.statementStatus,walletCodeMessage(data.code),'error');return;
+        }
+        throw new Error(walletCodeMessage(data?.code));
+      }
+      charged=true;
+      const entries=await fetchStatementSnapshot(data.download_id,ownerId);
       let financialSnapshot=null;
       if(format==='pdf'){
-        const [loansResult,pendingResult]=await Promise.all([
-          client.rpc('get_my_wallet_loan_overview'),
-          client.from('wallet_deposit_requests').select('requested_amount_kes')
-            .eq('user_id',currentUser.id).in('request_status',['pending','under_review','submitted'])
-        ]);
-        if(loansResult.error)throw loansResult.error;
-        if(pendingResult.error)throw pendingResult.error;
-        financialSnapshot={
-          loanBalance:(loansResult.data?.loans||[]).reduce((sum,loan)=>sum+Math.max(0,Number(loan.outstanding_kes||0)),0),
-          savingsWaitingApproval:(pendingResult.data||[]).reduce((sum,deposit)=>sum+Number(deposit.requested_amount_kes||0),0)
-        };
+        try{
+          const [loansResult,pendingResult]=await Promise.all([client.rpc('get_my_wallet_loan_overview'),client.from('wallet_deposit_requests').select('requested_amount_kes').eq('user_id',ownerId).eq('request_status','pending')]);
+          assertStatementOwner(ownerId);
+          if(!loansResult.error&&!pendingResult.error)financialSnapshot={
+            loanBalance:(loansResult.data?.loans||[]).reduce((sum,loan)=>sum+Math.max(0,Number(loan.outstanding_kes||0)),0),
+            savingsWaitingApproval:(pendingResult.data||[]).reduce((sum,deposit)=>sum+Number(deposit.requested_amount_kes||0),0)
+          };
+        }catch(_){assertStatementOwner(ownerId);}
       }
-      const requestSignature = `${format}|${elements.statementFrom?.value || ''}|${elements.statementTo?.value || ''}`;
-      if (button.dataset.requestSignature !== requestSignature) delete button.dataset.requestId;
-      const requestId = button.dataset.requestId || crypto.randomUUID();
-      button.dataset.requestId = requestId;
-      button.dataset.requestSignature = requestSignature;
-      const { data, error } = await client.rpc('charge_wallet_statement_download', {
-        p_statement_format: format,
-        p_consent_confirmed: true,
-        p_client_request_id: requestId,
-        p_statement_from: elements.statementFrom?.value || null,
-        p_statement_to: elements.statementTo?.value || null
-      });
-      if (error) throw error;
-      if (!data?.success) throw new Error(walletCodeMessage(data?.code));
-      if (data.ledger_entry && !statementEntries.some((entry) => entry.id === data.ledger_entry.id)) {
-        statementEntries.push(data.ledger_entry);
+      assertStatementOwner(ownerId);
+      if(format==='excel')downloadStatementExcel(entries,context);
+      else await downloadStatementPdf(entries,financialSnapshot,context);
+      try{localStorage.removeItem(retryKey);}catch(_){}
+      delete button.dataset.requestId;delete button.dataset.requestSignature;
+      if(currentUser?.id===ownerId){
+        elements.statementConsent.checked=false;
+        await loadWallet(currentUser);
+        if(currentUser?.id!==ownerId)return;
+        setMessage(elements.statementStatus,format.toUpperCase()+' statement downloaded. '+(data.code==='already_charged'?'The previous charge was reused; no new deduction.':money(data.fee_amount_kes)+' was deducted.'),'success');
       }
-      if (format === 'excel') downloadStatementExcel(statementEntries);
-      else await downloadStatementPdf(statementEntries,financialSnapshot);
-      delete button.dataset.requestId;
-      delete button.dataset.requestSignature;
-      elements.statementConsent.checked = false;
-      await loadWallet(currentUser);
-      if (elements.statementFrom?.value || elements.statementTo?.value) await refreshStatementQuote();
-      setMessage(elements.statementStatus, `${format === 'excel' ? 'Excel' : 'PDF'} statement downloaded. ${money(data.fee_amount_kes)} was deducted from your wallet.`, 'success');
-    } catch (error) {
-      setMessage(elements.statementStatus, friendlyError(error), 'error');
-    } finally {
-      button.textContent = originalText;
-      renderSummary();
+    }catch(error){
+      if(currentUser?.id===ownerId)setMessage(elements.statementStatus,charged?'Statement charge recorded. Retry the same format and dates to recover it without another deduction. '+friendlyError(error):friendlyError(error),'error');
+    }finally{
+      statementBusy=false;
+      if(elements.statementFrom)elements.statementFrom.disabled=false;
+      if(elements.statementTo)elements.statementTo.disabled=false;
+      button.textContent=originalText;renderSummary();
     }
   };
 

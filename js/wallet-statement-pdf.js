@@ -88,8 +88,8 @@
       ['CLOSING SAVINGS',number(statement.closingCash)+' KSh'],
       ['OPENING REWARDS',number(statement.openingRewards)+' pts'],
       ['CLOSING REWARDS',number(statement.closingRewards)+' pts'],
-      ['LOAN BALANCE',number(financialSnapshot?.loanBalance||0)+' KSh'],
-      ['SAVINGS WAITING APPROVAL',number(financialSnapshot?.savingsWaitingApproval||0)+' KSh']
+      ['CURRENT LOAN BALANCE',financialSnapshot?number(financialSnapshot.loanBalance)+' KSh':'Unavailable'],
+      ['CURRENT SAVINGS PENDING',financialSnapshot?number(financialSnapshot.savingsWaitingApproval)+' KSh':'Unavailable']
     ];
     summaries.forEach(([label,value],index)=>{
       const x=left+(index%3)*63;

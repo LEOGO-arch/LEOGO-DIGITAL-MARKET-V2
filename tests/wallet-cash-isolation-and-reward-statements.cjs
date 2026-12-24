@@ -51,7 +51,7 @@ assert.ok(wallet.includes('cash_credit')&&wallet.includes('rewards_credit'),
 assert.ok(customerHtml.includes('It is marked completed only when LEOGO verifies'),
   'Customer must not be told elapsed time means transfer succeeded');
 
-const start=wallet.indexOf('  const statementData = (statementEntries) => {');
+const start=wallet.indexOf('  const statementData = (statementEntries,period=null) => {');
 const end=wallet.indexOf('  const saveDownload = (blob, filename) => {',start);
 assert.ok(start>=0&&end>start);
 const source=wallet.slice(start,end);
