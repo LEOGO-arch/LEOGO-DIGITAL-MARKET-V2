@@ -285,7 +285,7 @@ async function reviewRepayment(e){
 }
 function init(){
  const simulation=document.createElement('script');
- simulation.src='../js/wallet-loan-simulation.js?v=rent-advance-requests-1';
+ simulation.src='../js/wallet-loan-simulation.js?v=disbursement-testing-20261224';
  document.head.appendChild(simulation);
  loadStyle();ensureUI();
  // The parent Admin UI publishes access only after verifying the account.
