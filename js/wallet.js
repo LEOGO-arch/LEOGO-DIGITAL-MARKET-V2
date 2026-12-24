@@ -894,7 +894,7 @@
     withdrawalQuote=null;++withdrawalQuoteVersion;const feeHost=document.getElementById('walletWithdrawalFeeQuote');if(feeHost)feeHost.textContent='Enter an amount to see its withdrawal charge and total wallet debit.';
     delete elements.withdrawalForm.dataset.requestId;
     elements.withdrawalForm.hidden=false;
-    setMessage(elements.withdrawalStatus,'Withdrawal authorized and requested. Check your SMS and wallet history for the request confirmation. Admin/Staff will verify your identity and payout details before approval; a separate SMS confirms verified payout.','success');
+    setMessage(elements.withdrawalStatus,'Withdrawal authorized and requested. Check your verified email and in-app notifications. Admin/Staff will verify your identity and payout details; an SMS confirms approval, not actual payout.','success');
     await loadWallet(currentUser);
   };
   elements.withdrawalToggle?.addEventListener('click', () => {
