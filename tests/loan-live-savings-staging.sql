@@ -71,6 +71,9 @@ begin
  perform public.admin_set_loan_launch_control('closed');
  begin perform public.admin_disburse_wallet_loan_live_offer(offer,true);raise exception 'Paused disbursement';exception when others then if SQLERRM not like '%unavailable%' then raise;end if;end;
  perform public.admin_set_loan_launch_control('live','QA Lender','QA Agreement','QA Review',true);
+ update private.loan_funding_receipts set allocated_kes=100 where id=funding;
+ begin perform public.admin_disburse_wallet_loan_live_offer(offer,true);raise exception 'Underfunded offer disbursed';exception when others then if SQLERRM not like '%No sufficiently funded%' then raise;end if;end;
+ update private.loan_funding_receipts set allocated_kes=0 where id=funding;
  loan:=public.admin_disburse_wallet_loan_live_offer(offer,true);
  if public.admin_disburse_wallet_loan_live_offer(offer,true) is distinct from loan then raise exception 'Retry failed';end if;
  select principal_kes,total_due_kes into principal,v_total from public.wallet_loans where id=loan;
@@ -89,6 +92,7 @@ begin
  begin perform public.admin_review_wallet_loan_repayment((result->>'repayment_id')::uuid,'verify','Payment notification reference: QAWrong123'||E'\nVerified received amount (KSh): '||v_total||E'\nPayment recipient verified: yes');raise exception 'Mismatched repayment verified';exception when others then if SQLERRM not like '%must match%' then raise;end if;end;
  perform public.admin_review_wallet_loan_repayment((result->>'repayment_id')::uuid,'verify','Payment notification reference: '||ref||E'\nVerified received amount (KSh): '||v_total||E'\nPayment recipient verified: yes');
  if not exists(select 1 from public.wallet_loans where id=loan and status='paid' and outstanding_kes=0) then raise exception 'Verified repayment did not settle loan';end if;
+ begin perform public.admin_record_loan_funding('QA Agreement',ref,100,true);raise exception 'Reused repayment accepted as funding';exception when others then if SQLERRM not like '%already used%' then raise;end if;end;
  begin perform public.admin_review_wallet_loan_repayment((result->>'repayment_id')::uuid,'verify','Payment notification reference: '||ref||E'\nVerified received amount (KSh): '||v_total||E'\nPayment recipient verified: yes');raise exception 'Duplicate repayment verified';exception when others then if SQLERRM='Duplicate repayment verified' then raise;end if;end;
 end $test$;
 rollback;
