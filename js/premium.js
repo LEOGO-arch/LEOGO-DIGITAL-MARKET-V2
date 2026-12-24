@@ -5,6 +5,8 @@
   const auth = window.leogoAuth;
   const client = auth?.client;
   const consentKey = 'leogo_premium_18_consent';
+  const consentOwnerKey = 'leogo_premium_18_consent_owner';
+  const hasCurrentConsent = () => Boolean(currentUser && sessionStorage.getItem(consentKey)==='accepted' && sessionStorage.getItem(consentOwnerKey)===currentUser.id);
   const applicationForm = document.getElementById('premiumApplicationForm');
   const paymentForm = document.getElementById('premiumPaymentForm');
   const planList = document.getElementById('premiumPlanList');
@@ -47,6 +49,7 @@
   let premiumPeerChatProfile = null;
   let premiumPeerChatTimer = null;
   let premiumPeerChatLoading = false;
+  let premiumPeerChatVersion = 0;
   let sharedPremiumProfileId = '';
   let sharedPremiumProfileName = '';
 
@@ -338,6 +341,8 @@
     premiumPhotoViewer.setAttribute('aria-hidden', 'true');
     document.body.classList.remove('premium-photo-viewer-open');
     if (premiumPhotoViewerImage) premiumPhotoViewerImage.removeAttribute('src');
+    if (premiumPhotoThumbs) premiumPhotoThumbs.replaceChildren();
+    const title=document.getElementById('premiumPhotoViewerTitle');if(title)title.textContent='Premium photos';
     premiumGalleryPhotos = [];
     premiumGalleryIndex = 0;
     premiumGalleryName = '';
@@ -385,8 +390,8 @@
     return error ? '' : (data?.signedUrl || '');
   };
 
-  const renderPremiumPeerMessages = async (messages=[]) => {
-    if (!premiumPeerMessageList) return;
+  const renderPremiumPeerMessages = async (messages=[], isCurrent=()=>true) => {
+    if (!premiumPeerMessageList || !isCurrent()) return;
     if (!messages.length) {
       premiumPeerMessageList.innerHTML = '<div class="premium-peer-chat-empty"><span>💬</span><strong>Start the conversation</strong><small>You can chat here before the meetup request is accepted.</small></div>';
       return;
@@ -395,6 +400,7 @@
       ...message,
       photo_url:message.photo_path?await premiumPeerSignedChatPhoto(message.photo_path):''
     })));
+    if(!isCurrent())return;
     premiumPeerMessageList.innerHTML = enriched.map((message) => {
       const mine = message.sender_role === 'customer';
       const body=String(message.body||'');
@@ -408,14 +414,17 @@
   };
 
   const loadPremiumPeerChat = async ({scroll=false,silent=false}={}) => {
-    if (!premiumPeerChatRequestId || premiumPeerChatLoading) return;
+    if (!currentUser || !premiumPeerChatRequestId || premiumPeerChatLoading) return;
+    const viewerId=currentUser.id,requestId=premiumPeerChatRequestId,chatVersion=premiumPeerChatVersion;
+    const isCurrent=()=>currentUser?.id===viewerId&&premiumPeerChatRequestId===requestId&&premiumPeerChatVersion===chatVersion;
     premiumPeerChatLoading = true;
     if (!silent && premiumPeerChatStatus) premiumPeerChatStatus.textContent = 'Loading chat…';
     try {
       const [openResult,messageResult] = await Promise.all([
-        client.rpc('premium_open_chat',{p_request_id:premiumPeerChatRequestId}),
-        client.rpc('premium_list_chat_messages',{p_request_id:premiumPeerChatRequestId})
+        client.rpc('premium_open_chat',{p_request_id:requestId}),
+        client.rpc('premium_list_chat_messages',{p_request_id:requestId})
       ]);
+      if(!isCurrent())return;
       if (openResult.error) throw openResult.error;
       if (messageResult.error) throw messageResult.error;
       const info=openResult.data||{};
@@ -425,23 +434,37 @@
           ? 'Meetup accepted · Contact access is available under your Premium access rules.'
           : 'Awaiting acceptance · Contact details remain hidden.';
       }
-      await renderPremiumPeerMessages(Array.isArray(messageResult.data)?messageResult.data:[]);
-      await client.rpc('premium_mark_chat_read',{p_request_id:premiumPeerChatRequestId});
+      await renderPremiumPeerMessages(Array.isArray(messageResult.data)?messageResult.data:[],isCurrent);
+      if(!isCurrent())return;
+      if(premiumPeerChatForm)for(const control of premiumPeerChatForm.querySelectorAll('input,textarea,button'))control.disabled=!info.chat_enabled;
+      await client.rpc('premium_mark_chat_read',{p_request_id:requestId});
+      if(!isCurrent())return;
       if (premiumPeerChatStatus) premiumPeerChatStatus.textContent='';
       if (scroll && premiumPeerMessageList) {
         window.setTimeout(()=>{premiumPeerMessageList.scrollTop=premiumPeerMessageList.scrollHeight;},20);
       }
     } catch (error) {
+      if(!isCurrent())return;
+      if(premiumPeerMessageList)premiumPeerMessageList.replaceChildren();
+      if(premiumPeerChatForm)for(const control of premiumPeerChatForm.querySelectorAll('input,textarea,button'))control.disabled=true;
       if (premiumPeerChatStatus) premiumPeerChatStatus.textContent=error?.message||'Premium chat could not load.';
     } finally {
-      premiumPeerChatLoading=false;
+      if(isCurrent())premiumPeerChatLoading=false;
     }
   };
 
   const closePremiumPeerChat = () => {
     if (premiumPeerChatTimer) { clearInterval(premiumPeerChatTimer); premiumPeerChatTimer=null; }
+    ++premiumPeerChatVersion;
+    premiumPeerChatLoading=false;
     premiumPeerChatRequestId=null;
     premiumPeerChatProfile=null;
+    if(premiumPeerMessageList)premiumPeerMessageList.replaceChildren();
+    if(premiumPeerChatMessage)premiumPeerChatMessage.value='';
+    if(premiumPeerChatStatus)premiumPeerChatStatus.textContent='';
+    if(premiumPeerChatForm)for(const control of premiumPeerChatForm.querySelectorAll('input,textarea,button'))control.disabled=true;
+    const title=document.getElementById('premiumPeerChatTitle'),state=document.getElementById('premiumPeerChatState'),avatar=document.getElementById('premiumPeerChatAvatar');
+    if(title)title.textContent='Premium chat';if(state)state.textContent='';if(avatar)avatar.removeAttribute('src');
     if(premiumPeerPhotoInput)premiumPeerPhotoInput.value='';
     if(premiumPeerPhotoName){premiumPeerPhotoName.hidden=true;premiumPeerPhotoName.textContent='';}
     if (premiumPeerChatModal) {
@@ -452,11 +475,15 @@
   };
 
   const openPremiumPeerChat = async (profile) => {
-    if (!profile?.request_status || !['submitted','accepted'].includes(profile.request_status)) return;
+    if (!currentUser || !profile?.request_status || !['submitted','accepted'].includes(profile.request_status)) return;
+    const viewerId=currentUser.id;
+    closePremiumPeerChat();
+    const chatVersion=premiumPeerChatVersion;
     const request = await client.rpc('premium_customer_request_meetup',{
       p_profile_user_id:profile.profile_user_id,
       p_message:null
     });
+    if(currentUser?.id!==viewerId||premiumPeerChatVersion!==chatVersion)return;
     if (request.error) {
       setMessage(applicationMessage,request.error.message||'Premium chat could not open.','error');
       return;
@@ -470,6 +497,7 @@
     }
     document.body.classList.add('premium-peer-chat-open');
     await loadPremiumPeerChat({scroll:true});
+    if(currentUser?.id!==viewerId||premiumPeerChatVersion!==chatVersion||!premiumPeerChatRequestId)return;
     if (premiumPeerChatTimer) clearInterval(premiumPeerChatTimer);
     premiumPeerChatTimer=window.setInterval(()=>{
       if (!premiumPeerChatModal?.hidden && document.visibilityState==='visible') {
@@ -512,7 +540,9 @@
     event.preventDefault();
     const text=premiumPeerChatMessage?.value.trim()||'';
     const photo=premiumPeerPhotoInput?.files?.[0]||null;
-    if((!text&&!photo)||!premiumPeerChatRequestId)return;
+    if((!text&&!photo)||!premiumPeerChatRequestId||!currentUser)return;
+    const viewerId=currentUser.id,requestId=premiumPeerChatRequestId,chatVersion=premiumPeerChatVersion;
+    const stillCurrent=()=>currentUser?.id===viewerId&&premiumPeerChatRequestId===requestId&&premiumPeerChatVersion===chatVersion;
     const photoError=validatePremiumChatPhoto(photo);
     if(photoError){if(premiumPeerChatStatus)premiumPeerChatStatus.textContent=photoError;return;}
     const button=document.getElementById('sendPremiumPeerMessage');
@@ -521,28 +551,34 @@
     if (button){button.disabled=true;button.textContent=photo?'Uploading…':'Sending…';}
     try{
       if(photo){
-        uploadedPath=currentUser.id+'/'+premiumPeerChatRequestId+'/'+Date.now()+'-'+crypto.randomUUID()+'.'+premiumChatPhotoExtension(photo);
+        uploadedPath=viewerId+'/'+requestId+'/'+Date.now()+'-'+crypto.randomUUID()+'.'+premiumChatPhotoExtension(photo);
         const upload=await client.storage.from('premium-chat-media').upload(uploadedPath,photo,{upsert:false,contentType:photo.type,cacheControl:'3600'});
         if(upload.error)throw upload.error;
+        if(!stillCurrent())return;
         if(button)button.textContent='Sending…';
       }
+      if(!stillCurrent())return;
       const {error}=await client.rpc('premium_send_chat_message',{
-        p_request_id:premiumPeerChatRequestId,
+        p_request_id:requestId,
         p_body:text,
         p_photo_path:uploadedPath||null,
         p_photo_mime:photo?.type||null
       });
       if(error)throw error;
+      if(!stillCurrent())return;
       if(premiumPeerChatMessage)premiumPeerChatMessage.value='';
       if(premiumPeerPhotoInput)premiumPeerPhotoInput.value='';
       if(premiumPeerPhotoName){premiumPeerPhotoName.hidden=true;premiumPeerPhotoName.textContent='';}
       await loadPremiumPeerChat({scroll:true,silent:true});
     }catch(error){
+      if(!stillCurrent())return;
       if(uploadedPath)await client.storage.from('premium-chat-media').remove([uploadedPath]).catch(()=>{});
-      if(premiumPeerChatStatus)premiumPeerChatStatus.textContent=error?.message||'Message could not be sent.';
+      if(stillCurrent()&&premiumPeerChatStatus)premiumPeerChatStatus.textContent=error?.message||'Message could not be sent.';
     }finally{
-      if(button){button.disabled=false;button.textContent=original;}
-      premiumPeerChatMessage?.focus();
+      if(stillCurrent()){
+        if(button){button.disabled=false;button.textContent=original;}
+        premiumPeerChatMessage?.focus();
+      }
     }
   });
 
@@ -574,7 +610,7 @@
       showDirectoryMessage('🔒', 'Login required', 'Sign in, accept the Premium 18+ and responsibility consent, then you can view the approved Premium Profile previews.');
       return;
     }
-    if (sessionStorage.getItem(consentKey) !== 'accepted') {
+    if (!hasCurrentConsent()) {
       if (directoryAccessBadge) directoryAccessBadge.textContent = '18+ consent required';
       showDirectoryMessage('🔞', 'Premium consent required', 'Accept the Premium age and responsibility consent to view approved Premium Profile previews.');
       return;
@@ -773,12 +809,26 @@
     fields.profilePicture.dataset.existingPath = customer.profile_picture_path || '';
     fields.idDocument.dataset.existingPath = privateDetails?.id_document_path || '';
     fields.passportPhoto.dataset.existingPath = privateDetails?.passport_photo_path || '';
-    fields.profilePicture.required = false;
-    fields.idDocument.required = false;
+    fields.profilePicture.required = !fields.profilePicture.dataset.existingPath;
+    fields.idDocument.required = !fields.idDocument.dataset.existingPath;
     fields.passportPhoto.required = false;
   };
 
   const resetDashboard = () => {
+    closePremiumPeerChat();closePremiumPhotoViewer();
+    [applicationForm,paymentForm,meetupCreditForm].forEach(form=>{form?.reset();if(form)form.dataset.submitting='false';});
+    for(const field of Object.values(fields)){if(field?.dataset)delete field.dataset.existingPath;}
+    if(fields.profilePicture)fields.profilePicture.required=true;
+    if(fields.idDocument)fields.idDocument.required=true;
+    if(fields.passportPhoto)fields.passportPhoto.required=false;
+    if(selectedPlanId)selectedPlanId.value='';
+    if(selectedPlanSummary)selectedPlanSummary.textContent='';
+    document.querySelectorAll('.premium-plan-option').forEach(node=>node.classList.remove('active'));
+    setMessage(paymentMessage);setMessage(meetupCreditMessage);setMessage(applicationMessage);
+    if(applicationPaymentFields)applicationPaymentFields.hidden=true;
+    if(applicationPaymentReference)applicationPaymentReference.required=false;
+    if(applicationPaymentPaid)applicationPaymentPaid.required=false;
+    setApplicationEditable(Boolean(currentUser));
     currentCustomer = null;
     premiumPaymentDestination = null;
     meetupBilling = null;
@@ -846,31 +896,33 @@
     setStatusValue(paymentStatus, payments[0]?.payment_status, 'No payment');
     const active = membership && membership.membership_status === 'active' && new Date(membership.ends_at) > new Date();
     renderMeetupBilling(active);
-    setStatusValue(membershipStatus, active ? 'active' : membership?.membership_status, 'Inactive');
+    setStatusValue(membershipStatus, active ? 'active' : membership?.membership_status==='active' ? 'expired' : membership?.membership_status, 'Inactive');
     if (membershipExpiry) membershipExpiry.textContent = active ? formatDate(membership.ends_at) : '—';
     if (membershipRemaining) membershipRemaining.textContent = active ? 'Paid access is active' : (currentCustomer ? 'Account remains ready for renewal' : 'Create your customer account');
     if (headerBadge) headerBadge.textContent = active
       ? 'Premium plan active'
       : currentCustomer
         ? `Customer ${prettyStatus(currentCustomer.application_status)} · Preview access`
-        : (sessionStorage.getItem(consentKey)==='accepted' ? 'Consent preview access' : '18+ consent required');
+        : (hasCurrentConsent() ? 'Consent preview access' : '18+ consent required');
     await loadVerifiedProfileDirectory(currentCustomer, active);
     renderPaymentHistory(payments);
     const editable = !currentCustomer || ['draft', 'changes_requested', 'rejected'].includes(currentCustomer.application_status);
     setApplicationEditable(editable);
     setMessage(applicationMessage, currentCustomer
       ? (editable ? 'Update the requested customer details and submit again.' : `Premium Customer application ${prettyStatus(currentCustomer.application_status).toLowerCase()}. This account remains after any plan expires.`)
-      : 'Complete the required customer details. Passport photo and ID image are optional.', currentCustomer && !editable ? 'success' : '');
+      : 'Complete the required customer details and upload your private ID document for adult age verification. Passport-size photo is optional.', currentCustomer && !editable ? 'success' : '');
   };
 
   applicationForm?.addEventListener('submit', (event) => {
     event.preventDefault();
     if (!currentUser || !applicationForm.reportValidity()) return;
-    if (sessionStorage.getItem(consentKey) !== 'accepted') {
+    if (!hasCurrentConsent()) {
       setMessage(applicationMessage, 'Complete the Premium 18+ consent before submitting this application.', 'error');
       return;
     }
     runOnce(applicationForm, 'Uploading securely…', async () => {
+      const ownerId=currentUser.id;
+      const sameOwner=()=>currentUser?.id===ownerId;
       const phone = normalizeKenyanPhone(fields.phone.value);
       if (!phone) {
         setMessage(applicationMessage, 'Enter a valid Kenyan mobile number, for example 0700 192 545.', 'error');
@@ -885,6 +937,10 @@
       const profileFile = fields.profilePicture.files[0];
       const idFile = fields.idDocument.files[0];
       const passportFile = fields.passportPhoto.files[0];
+      if (!idFile && !fields.idDocument.dataset.existingPath) {
+        setMessage(applicationMessage, 'Upload your private ID document for 18+ verification.', 'error');
+        return;
+      }
       if (!profileFile && !fields.profilePicture.dataset.existingPath) {
         setMessage(applicationMessage, 'Choose the profile picture that a Verified Premium Profile can review before accepting your request.', 'error');
         return;
@@ -906,15 +962,19 @@
         if (profileFile) {
           setMessage(applicationMessage, 'Uploading your profile picture securely…');
           profilePath = await uploadPrivateFile('premium-profile-media', profileFile, 5 * 1024 * 1024);
+          if(!sameOwner())return;
         }
         if (idFile) {
           setMessage(applicationMessage, 'Uploading your private identity document…');
           idPath = await uploadPrivateFile('premium-verification', idFile, 8 * 1024 * 1024);
+          if(!sameOwner())return;
         }
         if (passportFile) {
           setMessage(applicationMessage, 'Uploading your private passport-size photo…');
           passportPath = await uploadPrivateFile('premium-verification', passportFile, 5 * 1024 * 1024);
+          if(!sameOwner())return;
         }
+        if(!sameOwner())return;
         setMessage(applicationMessage, chosenPlanId ? 'Submitting your customer application and plan payment…' : 'Submitting your Premium Customer application…');
         const { error } = await client.rpc('submit_premium_customer_application', {
           p_location: fields.location.value.trim(),
@@ -933,12 +993,14 @@
           p_privacy_consent: fields.privacyConsent.checked
         });
         if (error) throw error;
+        if(!sameOwner())return;
         setMessage(applicationMessage, chosenPlanId
           ? 'Premium Customer application and plan payment submitted for Admin review and confirmation.'
           : 'Premium Customer application submitted for Admin review. You can choose a plan later using the same permanent account.', 'success');
         loadingFor = '';
         await loadPremiumAccount(currentUser, true);
       } catch (error) {
+        if(!sameOwner())return;
         const duplicate = String(error?.message || '').toLowerCase().includes('unique');
         setMessage(applicationMessage, duplicate
           ? 'That ID number or phone number is already registered. Check the information and try again.'
@@ -1013,11 +1075,15 @@
   const handleUser = (user) => {
     ++premiumLoadVersion;
     ++premiumDirectoryVersion;
+    const changed=currentUser?.id!==user?.id;
     currentUser = user || null;
     loadingFor = '';
+    if(!currentUser || sessionStorage.getItem(consentOwnerKey)!==currentUser.id){
+      sessionStorage.removeItem(consentKey);sessionStorage.removeItem(consentOwnerKey);
+    }
+    if(changed||!currentUser)resetDashboard();
     const shareTarget=window.leogoPartnerShare?.getTarget?.('premium_profile');
     if (!currentUser) {
-      resetDashboard();
       setMessage(applicationMessage, 'Log in to start or view your Premium application.');
       if(shareTarget)window.setTimeout(()=>window.leogoOpenCustomerView?.('premiumaccess'),80);
       return;
@@ -1029,8 +1095,8 @@
     loadPremiumAccount(currentUser);
   };
 
-  document.addEventListener('leogo:premiumconsentaccepted', async () => {
-    if (!currentUser) return;
+  document.addEventListener('leogo:premiumconsentaccepted', async (event) => {
+    if (!currentUser || event.detail?.userId!==currentUser.id || !hasCurrentConsent()) return;
     loadingFor = '';
     await loadPremiumAccount(currentUser, true);
   });
