@@ -21,6 +21,9 @@
     withdrawalToggle: document.getElementById('walletWithdrawalToggle'),
     withdrawalForm: document.getElementById('walletWithdrawalForm'),
     withdrawalStatus: document.getElementById('walletWithdrawalStatus'),
+    withdrawalOtpForm: document.getElementById('walletWithdrawalOtpForm'),
+    withdrawalOtpStatus: document.getElementById('walletWithdrawalOtpStatus'),
+    withdrawalOtpSummary: document.getElementById('walletWithdrawalOtpSummary'),
     withdrawalList: document.getElementById('walletWithdrawalList'),
     pointsEarned: document.getElementById('walletPointsEarned'),
     maintenanceFee: document.getElementById('walletMaintenanceFee'),
@@ -73,6 +76,7 @@
   let ledgerEntries = [];
   let loanApplications = [];
   let withdrawalRequests = [];
+  let withdrawalOtp = null;
   let walletSettings = { maintenance_fee_kes: 100, reward_minimum_spend_kes: 500, reward_rate: 0.001, statement_fee_per_200_kes: 10 };
   let walletDepositDestination = null;
   let savingsChallengeDestination = null;
@@ -156,6 +160,13 @@
     invalid_pin: 'The withdrawal PIN is incorrect.',
     pin_locked: 'PIN changes and withdrawals are locked for 30 minutes after five incorrect attempts.',
     wallet_not_active: 'Your wallet account is not active. Please contact LEOGO customer care.',
+    otp_required: 'Refresh LEOGO to use secure SMS withdrawal authorization.',
+    verified_phone_required: 'Verify your registered mobile number in My Profile and make sure it matches your contact number. Newly verified or changed numbers have a 24-hour security waiting period.',
+    otp_rate_limited: 'Wait at least 60 seconds before requesting another code. A maximum of five codes can be sent per hour.',
+    otp_locked: 'Too many incorrect SMS codes. Withdrawal authorization is locked for 30 minutes.',
+    invalid_otp: 'That SMS code is incorrect. Check the latest message and try again.',
+    otp_expired: 'This SMS code is no longer valid. Request a new code using your withdrawal PIN.',
+    otp_delivery_unavailable: 'The SMS code could not be sent safely. No withdrawal was submitted. Please try again later.',
     profile_phone_required: 'Add a phone number to your customer profile before requesting a withdrawal.',
     invalid_amount: 'Enter a valid withdrawal amount.',
     insufficient_withdrawable_balance: 'This amount is higher than your available withdrawable balance.',
@@ -487,6 +498,10 @@
     [elements.savingForm,elements.challengeForm,elements.challengePaymentForm,elements.pinForm,elements.withdrawalForm].forEach(form=>form?.reset());
     if(elements.pinForm)elements.pinForm.hidden=true;
     if(elements.withdrawalForm)elements.withdrawalForm.hidden=true;
+    withdrawalOtp=null;
+    if(elements.withdrawalOtpForm){elements.withdrawalOtpForm.reset();elements.withdrawalOtpForm.hidden=true;}
+    if(elements.withdrawalOtpSummary)elements.withdrawalOtpSummary.textContent='';
+    setMessage(elements.withdrawalOtpStatus);
     if(elements.withdrawalForm)delete elements.withdrawalForm.dataset.requestId;
     if(elements.statementFrom)elements.statementFrom.value='';
     if(elements.statementTo)elements.statementTo.value='';
@@ -857,23 +872,42 @@
     });
   });
 
+  const clearWithdrawalOtp = () => {
+    withdrawalOtp=null;
+    elements.withdrawalOtpForm?.reset();
+    if(elements.withdrawalOtpForm)elements.withdrawalOtpForm.hidden=true;
+    if(elements.withdrawalOtpSummary)elements.withdrawalOtpSummary.textContent='';
+    setMessage(elements.withdrawalOtpStatus);
+  };
+  const withdrawalCompleted = async (ownerId) => {
+    if(currentUser?.id!==ownerId)return;
+    try{localStorage.removeItem('leogo-wallet-withdrawal-v2:'+ownerId);}catch(_){}
+    clearWithdrawalOtp();
+    elements.withdrawalForm.reset();
+    delete elements.withdrawalForm.dataset.requestId;
+    elements.withdrawalForm.hidden=false;
+    setMessage(elements.withdrawalStatus,'Withdrawal authorized and requested. Admin/Staff will independently verify your identity and payout details before approval.','success');
+    await loadWallet(currentUser);
+  };
   elements.withdrawalToggle?.addEventListener('click', () => {
     if (!currentUser) {
       document.querySelector('[data-customer-view="auth"]')?.click();
       return;
     }
+    if(elements.withdrawalForm?.dataset.submitting==='true'||elements.withdrawalOtpForm?.dataset.submitting==='true')return;
     if (!walletSecurity.pin_is_set) {
       elements.pinForm.hidden = false;
       setMessage(elements.pinFormStatus, 'Create your withdrawal PIN before opening the withdrawal form.');
       document.getElementById('walletNewPin')?.focus();
       return;
     }
-    elements.withdrawalForm.hidden = !elements.withdrawalForm.hidden;
-    elements.withdrawalToggle.textContent = elements.withdrawalForm.hidden ? 'Request Withdrawal' : 'Close Withdrawal Form';
+    const open=!elements.withdrawalForm.hidden||!elements.withdrawalOtpForm.hidden;
+    clearWithdrawalOtp();
+    elements.withdrawalForm.hidden = open;
+    elements.withdrawalToggle.textContent = open ? 'Request Withdrawal' : 'Close Withdrawal Form';
+    document.getElementById('walletWithdrawalPin').value='';
     setMessage(elements.withdrawalStatus);
-    if (!elements.withdrawalForm.hidden) {
-      document.getElementById('walletWithdrawalAmount')?.focus();
-    }
+    if(!open)document.getElementById('walletWithdrawalAmount')?.focus();
   });
 
   elements.withdrawalForm?.addEventListener('submit', (event) => {
@@ -884,54 +918,71 @@
       const method = document.getElementById('walletSettlementMethod')?.value;
       const accountName = document.getElementById('walletSettlementName')?.value.trim();
       const accountNumber = document.getElementById('walletSettlementNumber')?.value.trim();
-      const pin = document.getElementById('walletWithdrawalPin')?.value;
+      const pinField=document.getElementById('walletWithdrawalPin');
+      const pin = pinField?.value;
       const consent = document.getElementById('walletWithdrawalConsent')?.checked;
-      const totals = calculateTotals();
-
       if (!consent) {
-        setMessage(elements.withdrawalStatus, 'Confirm the settlement details and phone-call requirement before submitting.', 'error');
+        setMessage(elements.withdrawalStatus, 'Confirm the payout details and independent callback requirement before continuing.', 'error');
         return;
       }
-      if (amount > totals.withdrawable) {
-        setMessage(elements.withdrawalStatus, `You can currently withdraw up to ${money(totals.withdrawable)}.`, 'error');
+      if (amount > calculateTotals().withdrawable) {
+        setMessage(elements.withdrawalStatus, 'The amount exceeds your verified available balance.', 'error');
         return;
       }
-
-      setMessage(elements.withdrawalStatus, 'Sending your secure withdrawal request…');
       const ownerId=currentUser.id;
       const retryKey='leogo-wallet-withdrawal-v2:'+ownerId;
       let cachedId=null;try{cachedId=localStorage.getItem(retryKey);}catch(_){}
-      const requestId = cachedId || elements.withdrawalForm.dataset.requestId || crypto.randomUUID();
-      elements.withdrawalForm.dataset.requestId = requestId;
-      try{localStorage.setItem(retryKey,requestId);}catch(_){};
-      const { data, error } = await client.rpc('submit_wallet_withdrawal', {
-        p_amount_kes: amount,
-        p_settlement_method: method,
-        p_account_name: accountName,
-        p_account_number: accountNumber,
-        p_client_request_id: requestId,
-        p_pin: pin
-      });
-      if(currentUser?.id!==ownerId)return;
-      document.getElementById('walletWithdrawalPin').value='';
-      if (error) {
-        setMessage(elements.withdrawalStatus, friendlyError(error), 'error');
-        return;
-      }
-      if (!data?.success) {
-        if(data?.code==='request_details_changed'){
-          try{localStorage.removeItem(retryKey);}catch(_){}
-          delete elements.withdrawalForm.dataset.requestId;
-          await loadWallet(currentUser);
-        }else if(data?.code==='pin_locked')await loadWallet(currentUser);
-        setMessage(elements.withdrawalStatus, walletCodeMessage(data?.code), 'error');
-        return;
-      }
-      try{localStorage.removeItem(retryKey);}catch(_){}
-      elements.withdrawalForm.reset();
-      delete elements.withdrawalForm.dataset.requestId;
-      setMessage(elements.withdrawalStatus, 'Withdrawal request sent. Admin/Staff will call your profile phone number before approval.', 'success');
-      await loadWallet(currentUser);
+      const requestId=cachedId||elements.withdrawalForm.dataset.requestId||crypto.randomUUID();
+      elements.withdrawalForm.dataset.requestId=requestId;
+      try{localStorage.setItem(retryKey,requestId);}catch(_){}
+      setMessage(elements.withdrawalStatus,'Verifying PIN and requesting an SMS code…');
+      pinField.value='';
+      try {
+        const {data,error}=await client.functions.invoke('wallet-withdrawal-otp',{body:{amount,method,account_name:accountName,account_number:accountNumber,request_id:requestId,pin}});
+        if(currentUser?.id!==ownerId)return;
+        if(error){setMessage(elements.withdrawalStatus,walletCodeMessage('otp_delivery_unavailable'),'error');return;}
+        if(!data?.success){
+          if(data?.code==='request_details_changed'){
+            try{localStorage.removeItem(retryKey);}catch(_){}
+            delete elements.withdrawalForm.dataset.requestId;
+            await loadWallet(currentUser);
+          }else if(data?.code==='pin_locked')await loadWallet(currentUser);
+          setMessage(elements.withdrawalStatus,walletCodeMessage(data?.code),'error');return;
+        }
+        if(data.code==='already_submitted'){await withdrawalCompleted(ownerId);return;}
+        if(data.code!=='otp_sent'||!data.challenge_id){setMessage(elements.withdrawalStatus,walletCodeMessage('otp_delivery_unavailable'),'error');return;}
+        withdrawalOtp={ownerId,challengeId:data.challenge_id};
+        elements.withdrawalForm.hidden=true;
+        elements.withdrawalOtpForm.hidden=false;
+        elements.withdrawalOtpSummary.textContent=money(amount)+' to '+method.toUpperCase()+' account ending '+accountNumber.slice(-4)+'. SMS sent to your verified mobile number ending '+data.phone_last4+'.';
+        setMessage(elements.withdrawalOtpStatus,'Enter the six-digit code within five minutes.'); 
+        document.getElementById('walletWithdrawalOtpCode')?.focus();
+      }catch(_){if(currentUser?.id===ownerId)setMessage(elements.withdrawalStatus,walletCodeMessage('otp_delivery_unavailable'),'error');}
+    });
+  });
+  document.getElementById('walletWithdrawalOtpRestart')?.addEventListener('click',()=>{
+    if(elements.withdrawalOtpForm.dataset.submitting==='true')return;
+    clearWithdrawalOtp();
+    elements.withdrawalForm.hidden=false;
+    setMessage(elements.withdrawalStatus,'Enter your PIN to request a fresh code. The earlier code expires when a new one is issued.');
+    document.getElementById('walletWithdrawalPin')?.focus();
+  });
+  elements.withdrawalOtpForm?.addEventListener('submit',event=>{
+    event.preventDefault();
+    if(!currentUser||!walletReady||!withdrawalOtp||withdrawalOtp.ownerId!==currentUser.id||!elements.withdrawalOtpForm.reportValidity())return;
+    runOnce(elements.withdrawalOtpForm,async()=>{
+      const {ownerId,challengeId}=withdrawalOtp;
+      const field=document.getElementById('walletWithdrawalOtpCode');
+      const code=field.value;
+      field.value='';
+      setMessage(elements.withdrawalOtpStatus,'Authorizing your withdrawal…');
+      try{
+        const {data,error}=await client.rpc('confirm_wallet_withdrawal_otp',{p_challenge:challengeId,p_code:code});
+        if(currentUser?.id!==ownerId||withdrawalOtp?.challengeId!==challengeId)return;
+        if(error){setMessage(elements.withdrawalOtpStatus,'Authorization could not be confirmed. Retry the same code or check withdrawal history before starting again.','error');return;}
+        if(!data?.success){setMessage(elements.withdrawalOtpStatus,walletCodeMessage(data?.code),'error');return;}
+        await withdrawalCompleted(ownerId);
+      }catch(_){if(currentUser?.id===ownerId)setMessage(elements.withdrawalOtpStatus,'Authorization could not be confirmed. Check withdrawal history or retry.','error');}
     });
   });
 
