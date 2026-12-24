@@ -10,7 +10,7 @@ function fixture(){
  const field=()=>({hidden:false,control:{disabled:false},querySelectorAll(){return [this.control]}});
  nodes.walletLoanIdentitySection=field();nodes.walletLoanAssetSection=field();
  nodes.walletLoanAvailability={classList:{toggle(){}}};
- const context={user:{id:'test'},overviewReady:true,type:'savings_history',submitting:false,overview:{eligibility:{applications_enabled:true,wallet_active:true,eligible:true,max_eligible_amount_kes:1000},settings:{saving_applications_enabled:true,asset_applications_enabled:true,asset_max_loan_amount_kes:50000}},reason:()=> 'Not eligible', $:sel=>nodes[sel.slice(1)],currentLoanType:()=>context.type};
+ const context={user:{id:'test'},overviewReady:true,agreementReady:true,currentAgreement:()=>({master:{id:'master'},product:{id:'product'}}),type:'savings_history',submitting:false,overview:{eligibility:{applications_enabled:true,wallet_active:true,eligible:true,max_eligible_amount_kes:1000},settings:{saving_applications_enabled:true,asset_applications_enabled:true,asset_max_loan_amount_kes:50000}},reason:()=> 'Not eligible', $:sel=>nodes[sel.slice(1)],currentLoanType:()=>context.type};
  // Mock closest labels, which are separate from actual inputs.
  for(const id of ['walletLoanConsent','walletLoanAgreementRead','walletLoanAgreementName'])nodes[id].closest=()=>null;
  vm.createContext(context);vm.runInContext(gate,context);

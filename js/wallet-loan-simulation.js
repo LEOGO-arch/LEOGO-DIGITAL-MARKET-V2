@@ -10,9 +10,10 @@
   };
   let rentRequests;
   const staging = location.hostname === 'leogo-phase1-staging.vincentozzomondi1997.chatgpt.site';
-  let panel, status, records, terms;
+  let panel, status, records, terms, editAgreement;
   let revision = 0;
   const repaymentIds = new Map();
+  const format=window.leogoLoanAgreementFormat;
 
   const make = (tag, text) => {
     const node = document.createElement(tag);
@@ -61,9 +62,6 @@
       'Repayment due: ' + (record.due_date || 'Calculated when the simulation starts')
     ];
     if (s.collateral) lines.push('Collateral: ' + s.collateral.asset_name + ' / ' + money(s.collateral.inspection_value_kes));
-    for (const section of [s.master_terms, s.product_terms]) {
-      if (section) lines.push('', 'Terms version ' + section.version, section.body);
-    }
     return lines;
   }
   function download(record) {
@@ -79,7 +77,11 @@
         y += 5;
       }
     }
-    pdf.save(record.snapshot.loan_reference + '-simulation.pdf');
+    for (const section of [record.snapshot.master_terms,record.snapshot.product_terms]) if(section){
+      if(format)y=format.writePdf(pdf,'## Agreement version '+section.version+'\n'+section.body,y+5);
+      else for(const line of pdf.splitTextToSize(section.body,176)){if(y>280){pdf.addPage();y=16;}pdf.text(line,16,y);y+=5;}
+    }
+    pdf.save(record.snapshot.loan_reference + '-agreement.pdf');
   }
   function addRecord(record) {
     const card = make('article');
@@ -89,6 +91,10 @@
     const body = make('div');
     body.style.whiteSpace = 'pre-wrap';
     body.textContent = documentLines(record).join('\n');
+    for(const section of [record.snapshot.master_terms,record.snapshot.product_terms])if(section){
+      const text=make('div');if(format)format.render(text,section.body);else text.textContent=section.body;
+      body.append(make('h5','Agreement version '+section.version),text);
+    }
     details.append(body);
     card.append(details);
     if (record.decision === 'accepted') card.append(action('Download simulation agreement PDF', () => download(record)));
@@ -153,10 +159,12 @@
   }
   function addTerms(row) {
     const item = make('details');
-    item.append(make('summary', (products[row.product] || row.product) + ' · ' + row.version));
-    const body = make('p', row.body);
-    body.style.whiteSpace = 'pre-wrap';
+    const label=(products[row.product]||row.product)+' · '+row.version+(admin?(row.published_at?' — Published':' — Draft'):'');
+    item.append(make('summary',label));
+    const body = make('div');
+    if(format)format.render(body,row.body);else body.textContent=row.body;
     item.append(body);
+    if(admin)item.append(action(row.published_at?'Edit as new version':'Edit draft',()=>editAgreement?.(row)));
     terms.append(item);
   }
   function editor() {
@@ -169,24 +177,34 @@
       product.append(option);
     }
     const version = make('input');
-    version.placeholder = 'Agreement version';
+    version.placeholder = 'Agreement version (e.g. 1.1)';
     version.setAttribute('aria-label', 'Agreement version');
     version.required = true;
     const body = make('textarea');
-    body.placeholder = 'Simulation terms';
-    body.setAttribute('aria-label', 'Simulation terms');
-    body.rows = 8;
-    body.required = true;
+    body.placeholder = 'Write or edit the loan agreement';
+    body.setAttribute('aria-label', 'Loan agreement text');
+    body.rows = 10;body.required=true;
+    const toolbar=make('div');toolbar.className='loan-agreement-toolbar';toolbar.setAttribute('role','toolbar');toolbar.setAttribute('aria-label','Agreement text formatting');
+    for(const [key,label] of [['bold','Bold'],['italic','Italic'],['underline','Underline'],['heading','Heading'],['bullet','Bullet list'],['numbered','Numbered list']]){
+      const button=make('button',label);button.type='button';
+      button.addEventListener('mousedown',e=>e.preventDefault());
+      button.addEventListener('click',()=>format?.apply(body,key));toolbar.append(button);
+    }
+    const preview=make('div');preview.className='loan-agreement-preview';
+    const draw=()=>{if(format)format.render(preview,body.value);else preview.textContent=body.value;};
+    body.addEventListener('input',draw);
+    editAgreement=row=>{product.value=row.product;version.value=row.published_at?'':row.version;body.value=row.body;draw();form.scrollIntoView({block:'nearest'});version.focus();if(row.published_at)status.textContent='Enter a new version number. Previously accepted versions remain unchanged.';};
     form.addEventListener('submit', event => event.preventDefault());
-    form.append(product, version, body);
+    form.append(product, version, toolbar, body, make('h5','Formatted preview'),preview);
     for (const publish of [false, true]) {
-      form.append(action(publish ? 'Publish simulation terms' : 'Save draft', async () => {
+      form.append(action(publish ? 'Publish agreement' : 'Save draft', async () => {
         if (!form.reportValidity()) return;
-        if (publish && !window.confirm('Publish this version for new simulation offers?')) return;
+        if (publish && !window.confirm('Publish this agreement version to customers? Previously accepted agreements will not change.')) return;
         await rpc('admin_save_loan_simulation_terms', {
-          p_product: product.value, p_version: version.value, p_body: body.value, p_publish: publish
+          p_product: product.value, p_version: version.value.trim(), p_body: body.value, p_publish: publish
         });
         await load();
+        status.textContent=publish?'Agreement published. Customers will see the updated version.':'Draft saved. Customers still see the last published version.';
       }));
     }
     return form;
@@ -296,7 +314,7 @@
   status.setAttribute('role', 'status');
   records = make('div');
   terms = make('div');
-  panel.append(make('h4', 'Loan disbursement & repayment testing'), make('p', 'Test ledger only: approve the application, accept the offer, disburse the test loan, then submit repayments. No real funds or spendable wallet balance are created.'),
+  panel.append(make('h4', 'Loan agreements & disbursements'), make('p', 'Test ledger only: approve the application, accept the offer, disburse the test loan, then submit repayments. No real funds or spendable wallet balance are created.'),
     action('Refresh simulation records', load), status, terms);
   if (admin) panel.append(editor());
   if (staging) {

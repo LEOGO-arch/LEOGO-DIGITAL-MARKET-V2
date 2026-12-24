@@ -80,7 +80,7 @@ async function performSettingsSave(payload,access){
  return {error:result.error};
 }
 
-function loadStyle(){if($('#leogoLoanV1Css'))return;const l=document.createElement('link');l.id='leogoLoanV1Css';l.rel='stylesheet';l.href='../css/loans.css?v=loan-v2-1';document.head.appendChild(l);}
+function loadStyle(){if($('#leogoLoanV1Css'))return;const l=document.createElement('link');l.id='leogoLoanV1Css';l.rel='stylesheet';l.href='../css/loans.css?v=published-agreement-20261225';document.head.appendChild(l);}
 function input(name,label,step='0.01',min='0'){return '<label><span>'+label+'</span><input name="'+name+'" type="number" min="'+min+'" step="'+step+'" required></label>';}
 function ensureUI(){
  const panel=$('[data-admin-panel="wallet"]');if(!panel||$('#adminLoanModule'))return;
@@ -285,7 +285,7 @@ async function reviewRepayment(e){
 }
 function init(){
  const simulation=document.createElement('script');
- simulation.src='../js/wallet-loan-simulation.js?v=disbursement-testing-20261224';
+ simulation.src='../js/wallet-loan-simulation.js?v=published-agreement-20261225';
  document.head.appendChild(simulation);
  loadStyle();ensureUI();
  // The parent Admin UI publishes access only after verifying the account.
