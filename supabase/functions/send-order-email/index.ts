@@ -37,7 +37,12 @@ const renderEmail = (subject: string, data: Record<string, unknown>) => {
   let action = "";
   let heading = "Order Update";
   let footer = "This is an automatic LEOGO order notification. If you did not place this order, contact LEOGO customer support.";
-  if (kind === "admin_custom") {
+  if (kind === "wallet_status") {
+    heading = escapeHtml(subject.slice(0, 120));
+    message = escapeHtml(safeText(data.custom_message, "Your LEOGO withdrawal status has changed.").slice(0, 1500));
+    action = "Open LEOGO Wallet & SACCO for the current withdrawal status and statement.";
+    footer = "This is an automatic wallet notification. Never share your withdrawal PIN or SMS code.";
+  } else if (kind === "admin_custom") {
     heading = escapeHtml(subject.slice(0, 120));
     message = escapeHtml(safeText(data.custom_message, "Message from LEOGO DIGITAL MARKET").slice(0, 10000))
       .replace(/\n/g, "<br>");
@@ -148,6 +153,8 @@ Deno.serve(async (req: Request) => {
     .maybeSingle();
 
   if (jobError || !job) return json({ error: "Email job not found" }, 404);
+  const walletStatus = String(job.event_key || "").startsWith("wallet_withdrawal_status:");
+  if (walletStatus && job.next_attempt_at === "infinity") return json({ ok: true, skipped: true });
   if (job.sent_at || job.status === "sent") return json({ ok: true, duplicate: true });
   if (!["pending", "failed"].includes(job.status) || Number(job.attempt_count || 0) >= 5 ||
       (job.next_attempt_at && Date.parse(job.next_attempt_at) > Date.now())) return json({ ok: true, skipped: true });
@@ -197,6 +204,15 @@ Deno.serve(async (req: Request) => {
 
   let accepted = false;
   try {
+    if(walletStatus) {
+      const {data:valid,error:recipientError}=await supabase.rpc("edge_wallet_withdrawal_email_recipient_valid",{p_job_id:job.id,p_delivery_token:token});
+      if(recipientError)throw new Error("Wallet email recipient verification unavailable");
+      if(valid!==true){
+        const {error:stopError}=await supabase.from("order_email_outbox").update({status:"failed",last_error:"Verified withdrawal email no longer matches; see in-app notice.",next_attempt_at:"infinity",updated_at:new Date().toISOString()}).eq("id",job.id).eq("status","sending");
+        if(stopError)return json({error:"Email recipient suppression could not be recorded"},500);
+        return json({ok:false,skipped:true});
+      }
+    }
     const transporter = nodemailer.createTransport({
       host: transport.host,
       port: 465,
@@ -215,7 +231,9 @@ Deno.serve(async (req: Request) => {
       to: String(job.recipient_email),
       subject: String(job.subject),
       html: renderEmail(String(job.subject), (job.template_data || {}) as Record<string, unknown>),
-      text: emailKind === "admin_custom"
+      text: emailKind === "wallet_status"
+        ? `LEOGO DIGITAL MARKET\n\n${String(job.subject)}\n\n${safeText(job.template_data?.custom_message)}\n\nOpen Wallet & SACCO for details. Never share your withdrawal PIN or SMS code.`
+        : emailKind === "admin_custom"
         ? `LEOGO DIGITAL MARKET\\n\\n${String(job.subject)}\\n\\nHello ${safeText(job.recipient_name, "Customer")},\\n\\n${safeText(job.template_data?.custom_message)}\\n\\n${safeText(job.template_data?.purpose) === "promotion" ? "Manage offers in your LEOGO My Profile." : "Contact LEOGO support for assistance."}`
         : securityEmail
         ? `LEOGO DIGITAL MARKET\n\n${String(job.subject)}\n\n${safeText(job.template_data?.security_message, "A Super Admin security action was completed.")}\n\nIf this was not you, use Admin recovery immediately and revoke all sessions.\n`

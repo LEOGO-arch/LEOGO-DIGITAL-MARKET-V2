@@ -3,7 +3,7 @@
 export function officialAlias(data = {}) {
   switch (data.kind) {
     case 'order_created': case 'order_shipped': case 'order_delivered':
-    case 'pickup_station_arrived': case 'pickup_station_ready': case 'test':
+    case 'pickup_station_arrived': case 'pickup_station_ready': case 'test': case 'wallet_status':
       return 'notification';
     case 'admin_security': return 'noreply';
     case 'admin_custom':
