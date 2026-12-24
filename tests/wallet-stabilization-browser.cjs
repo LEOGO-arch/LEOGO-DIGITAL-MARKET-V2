@@ -36,7 +36,12 @@ try{
    rpc:async(name,args)=>{
     const f=window.fixture;
     switch(name){
-     case 'get_my_wallet_challenge_progress':return {data:{success:true,streak:1,challenges:[{id:'challenge',start_date:yesterday,end_date:today,period_days:7,daily_amount_kes:50,challenge_status:'active',covered:1,pending:1,days:[{challenge_date:yesterday,request_status:'confirmed'},{challenge_date:today,request_status:'pending'}]}]}};
+     case 'get_my_wallet_challenge_progress': {
+      const oldStart=new Date(yesterday+'T12:00:00+03:00');oldStart.setUTCDate(oldStart.getUTCDate()-6);
+      const expired={id:'expired-challenge',start_date:oldStart.toISOString().slice(0,10),end_date:yesterday,period_days:7,daily_amount_kes:50,challenge_status:'active',covered:1,pending:0,days:[{challenge_date:yesterday,request_status:'confirmed'}]};
+      const active={id:'challenge',start_date:yesterday,end_date:today,period_days:7,daily_amount_kes:50,challenge_status:'active',covered:1,pending:1,days:[{challenge_date:yesterday,request_status:'confirmed'},{challenge_date:today,request_status:'pending'}]};
+      return {data:{success:true,streak:1,challenges:f.expiredOnly?[expired]:[expired,active]}};
+     }
      case 'get_wallet_security_status':return {data:{success:true,pin_is_set:true,pin_locked_until:null}};
      case 'get_wallet_withdrawal_fee_quote':return {data:{success:true,amount:args.p_amount,fee:13,total:args.p_amount+13}};
      case 'confirm_wallet_withdrawal_otp':
@@ -68,6 +73,18 @@ try{
  assert.equal(await page.locator('#walletChallengeCalendar .is-pending').count(),1);
  assert.match(await page.locator('#walletChallengeHistory').textContent(),/1\/7 covered/);
  assert.match(await page.locator('#walletChallengeSummary').textContent(),/not a debt/);
+ const history=page.locator('#walletChallengeHistory p');
+ assert.match(await history.nth(0).textContent(),/Ended/);
+ assert.match(await history.nth(1).textContent(),/Active/);
+ assert.doesNotMatch(await page.locator('#walletChallengeSummary').textContent(),/period ended/i);
+ // An expired stored active row is never labelled active and optional catch-up is preserved.
+ await page.evaluate(()=>{window.fixture.expiredOnly=true;window.dispatchEvent(new Event('leogo:walletrefresh'));});
+ await page.waitForFunction(()=>document.querySelector('#walletChallengeSummary').textContent.includes('Challenge period ended.'));
+ assert.match(await history.nth(0).textContent(),/Ended/);
+ assert.equal(await page.locator('#walletChallengeCalendar .can-pay').count(),6);
+ assert.equal(await page.locator('#walletChallengePaymentForm').isVisible(),true);
+ await page.evaluate(()=>{window.fixture.expiredOnly=false;window.dispatchEvent(new Event('leogo:walletrefresh'));});
+ await page.waitForFunction(()=>document.querySelector('#walletConnectionBadge').textContent==='LIVE & SECURE'&&!document.querySelector('#walletChallengeSummary').textContent.includes('Challenge period ended.'));
  await page.locator('[data-wallet-tab="statements"]').click();
  await page.locator('#walletStatementConsent').check();
  await page.locator('#walletDownloadExcel').click();
@@ -149,6 +166,29 @@ try{
  await admin.getByRole('button',{name:'Record & continue'}).click();
  await admin.waitForFunction(()=>window.proofArgs?.p_notes.includes('QA87654321'));
  await admin.close();
+ const custody=await browser.newPage({viewport:{width:900,height:800}});
+ await custody.setContent('<!doctype html><html><body><section data-admin-panel="wallet"></section></body></html>');
+ await custody.evaluate(()=>{
+   window.calls=[];window.partner={enabled:true,custody_partner_approved:true,partner_agreement_reference:'  ',partner_name:'Test Partner',atomic_ledger_verified:true,refund_flow_verified:true,settlement_reconciliation_verified:true};
+   window.leogoAdminDb={rpc:async(name)=>{window.calls.push(name);return {data:name==='admin_get_wallet_partner_settlement'?window.partner:name==='admin_list_wallet_order_settlement_reconciliation'?[]:{}}}};
+   window.leogoProtectedAdmin={capture:()=>({}),current:()=>true,watch:(permissions,run,reset)=>{if(permissions.length===1)window.adminReset=reset;void run();}};
+ });
+ await custody.addScriptTag({path:path.join(root,'admin/wallet-partner-settlement.js')});
+ await custody.locator('#walletCustodyAgreementWarning').waitFor({state:'visible'});
+ assert.match(await custody.locator('#walletCustodyAgreementWarning').textContent(),/agreement reference is missing.*checkout remains enabled/i);
+ assert.equal(await custody.locator('#walletCheckoutActivationState').textContent(),'Active');
+ assert.match(await custody.locator('#walletCheckoutReadiness').textContent(),/Custody agreement reference recorded pending/);
+ assert.equal(await custody.locator('#walletCheckoutActivate').isEnabled(),false);
+ assert.equal(await custody.locator('#walletCheckoutDeactivate').isEnabled(),true);
+ await custody.evaluate(()=>{window.partner.partner_agreement_reference='QA-REF';});
+ await custody.locator('#walletPartnerRefresh').click();
+ await custody.locator('#walletCustodyAgreementWarning').waitFor({state:'hidden'});
+ assert.match(await custody.locator('#walletCheckoutReadiness').textContent(),/Custody agreement reference recorded ✓/);
+ assert.equal(await custody.locator('#walletCheckoutActivationState').textContent(),'Active');
+ assert.equal(await custody.evaluate(()=>window.calls.some(x=>x.includes('save')||x.includes('set_wallet_checkout'))),false);
+ await custody.evaluate(()=>window.adminReset());
+ assert.equal(await custody.locator('#walletCustodyAgreementWarning').textContent(),'');
+ await custody.close();
  console.log('Wallet browser regression passed: challenge history, distinct cash/reservations, quote change, same-request statement recovery, SMS failure and code authorization, sign-out PIN cleanup, wallet-specific Admin evidence.');
 }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

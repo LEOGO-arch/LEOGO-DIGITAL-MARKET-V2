@@ -116,6 +116,10 @@
     month: '2-digit',
     day: '2-digit'
   }).format(date);
+  // The saving period ends after the end date in Kenya. An old active DB row
+  // still supports optional missed-day catch-up until the customer starts a new goal.
+  const challengePeriodEnded = (challenge, today = localDateKey()) =>
+    Boolean(challenge?.end_date && challenge.end_date < today);
   const dateFromKey = (key) => new Date(`${key}T12:00:00+03:00`);
   const addDays = (key, count) => {
     const date = dateFromKey(key);
@@ -426,6 +430,7 @@
   const renderChallenge = () => {
     if (!elements.challengeCalendar || !elements.challengeSummary) return;
     elements.challengeCalendar.replaceChildren();
+    const today = localDateKey();
     const historyHost=document.getElementById('walletChallengeHistory');
     if(historyHost){
       historyHost.replaceChildren();
@@ -434,7 +439,8 @@
         for(const c of challengeHistory){
           const row=document.createElement('p');
           const progress=Number(c.covered||0);
-          const status=c.challenge_status==='cancelled'?'Cancelled':progress===Number(c.period_days)?'Goal reached':c.challenge_status==='active'?'Active':'Ended';
+          const status=c.challenge_status==='cancelled'?'Cancelled':progress===Number(c.period_days)?'Goal reached':
+            c.challenge_status==='active'&&!challengePeriodEnded(c,today)?'Active':'Ended';
           row.textContent=`${c.start_date} to ${c.end_date} · ${status} · ${progress}/${c.period_days} covered · ${money(progress*Number(c.daily_amount_kes))} verified of ${money(Number(c.period_days)*Number(c.daily_amount_kes))}`;
           historyHost.append(row);
         }
@@ -448,7 +454,7 @@
       return;
     }
     const paymentByDate = new Map((currentChallenge.days || []).map(request=>[request.challenge_date,request]));
-    const today = localDateKey();
+    const periodEnded = challengePeriodEnded(currentChallenge,today);
     let covered = 0;
     let pending = 0;
     let missed = 0;
@@ -490,7 +496,8 @@
       button.append(day, dateLabel, stateLabel);
       elements.challengeCalendar.append(button);
     }
-    elements.challengeSummary.textContent = `${money(currentChallenge.daily_amount_kes)} daily for ${currentChallenge.period_days} days · Covered: ${covered} · Pending: ${pending} · Missed: ${missed} (${money(missed * Number(currentChallenge.daily_amount_kes))} of target not saved; not a debt)`;
+    const endedLabel = periodEnded ? 'Challenge period ended. Missed days can still be covered before starting a new challenge. ' : '';
+    elements.challengeSummary.textContent = endedLabel + `${money(currentChallenge.daily_amount_kes)} daily for ${currentChallenge.period_days} days · Covered: ${covered} · Pending: ${pending} · Missed: ${missed} (${money(missed * Number(currentChallenge.daily_amount_kes))} of target not saved; not a debt)`;
     const selectedKey = document.getElementById('walletSelectedChallengeKey')?.value;
     const defaultKey = payableDates.includes(today) ? today : payableDates[0];
     if (defaultKey) {
@@ -631,7 +638,10 @@
     const account = accountsResult.data;
     challengeHistory=challengesResult.data.challenges||[];
     challengeStreak=Number(challengesResult.data.streak||0);
-    currentChallenge = challengeHistory.find((challenge) => challenge.challenge_status === 'active') || null;
+    const activeChallenges = challengeHistory.filter((challenge) => challenge.challenge_status === 'active');
+    const today = localDateKey();
+    // Prioritize an in-period goal, while preserving existing catch-up behavior for expired rows.
+    currentChallenge = activeChallenges.find((challenge) => !challengePeriodEnded(challenge,today)) || activeChallenges[0] || null;
     depositRequests = depositsResult.data || [];
     ledgerEntries = ledgerResult.data || [];
     loanApplications = loansResult.data || [];
