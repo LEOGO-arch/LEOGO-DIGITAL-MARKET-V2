@@ -3,3 +3,5 @@
 #walletLoanPreviewForm [hidden]{display:none!important}
 
 .loan-agreement-toolbar{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.loan-agreement-toolbar button{width:auto!important;min-width:0;padding:7px 10px;border:1px solid #d1d5db;border-radius:6px;background:#f5f7fa;color:#13213a;font-weight:700;font-size:.86rem}.loan-agreement-toolbar button:hover{border-color:#ff7900}.loan-agreement-preview{border:1px solid #d1d5db;border-radius:8px;padding:12px;min-height:90px;margin:6px 0 12px;overflow-wrap:anywhere}.loan-agreement-formatted{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}.loan-agreement-formatted h3,.loan-agreement-formatted h4,.loan-agreement-formatted h5{margin:12px 0 6px;line-height:1.3}.loan-agreement-formatted u{text-decoration:underline}.loan-agreement-formatted strong{font-weight:700}.loan-agreement-formatted em{font-style:italic}
+
+.loan-v1-customer[hidden], .loan-v2-section[hidden], #walletLoanTermsPreview[hidden], #walletLoanAgreementDraft[hidden], #walletLoanAgreementForm[hidden]{display:none!important}

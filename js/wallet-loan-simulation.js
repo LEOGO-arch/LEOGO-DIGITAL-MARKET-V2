@@ -10,7 +10,7 @@
   };
   let rentRequests;
   const staging = location.hostname === 'leogo-phase1-staging.vincentozzomondi1997.chatgpt.site';
-  let panel, status, records, terms, editAgreement;
+  let panel, status, records, terms, editAgreement, launchControls, introduction, operatingState;
   let revision = 0;
   const repaymentIds = new Map();
   const format=window.leogoLoanAgreementFormat;
@@ -41,10 +41,10 @@
     return button;
   }
   function documentLines(record) {
-    const s = record.snapshot;
+    const s = record.snapshot, live=s.simulation_only===false;
     const lines = [
-      'LEOGO Digital Market | Loan simulation',
-      'For testing only. No real funds, legal loan or repayment obligation.',
+      live?'LEOGO Digital Market | Loan Agreement':'LEOGO Digital Market | Test Loan',
+      live?'Lender: '+s.lender_name:'For testing only. No real funds or repayment obligation.',
       'Reference: ' + s.loan_reference,
       'Product: ' + (products[s.loan_type] || s.loan_type),
       'Customer: ' + s.customer_name,
@@ -53,13 +53,13 @@
       'Principal: ' + money(s.principal_kes),
       'Interest: ' + s.interest_percent + '% (' + s.interest_method + ') / ' + money(s.interest_kes),
       'Processing fee: ' + money(s.processing_fee_kes),
-      'Simulated net disbursement: ' + money(s.simulated_net_disbursement_kes),
+      (live?'Net disbursement: ':'Test credit: ') + money(s.net_disbursement_kes??s.simulated_net_disbursement_kes),
       'Total repayment: ' + money(s.total_due_kes),
       'Term: ' + s.term_days + ' days; grace period: ' + s.grace_days + ' days',
       'Configured overdue penalty: ' + s.overdue_penalty_percent + '%',
-      'Approved: ' + when(s.approved_at) + ' / reviewer ' + s.approved_by,
+      'Approved: ' + when(s.approved_at),
       'Accepted: ' + (record.decided_at && record.decision === 'accepted' ? when(record.decided_at) : 'Pending'),
-      'Repayment due: ' + (record.due_date || 'Calculated when the simulation starts')
+      'Repayment due: ' + (record.due_date || 'Calculated when disbursed')
     ];
     if (s.collateral) lines.push('Collateral: ' + s.collateral.asset_name + ' / ' + money(s.collateral.inspection_value_kes));
     return lines;
@@ -84,6 +84,7 @@
     pdf.save(record.snapshot.loan_reference + '-agreement.pdf');
   }
   function addRecord(record) {
+    const live=record.snapshot.simulation_only===false;
     const card = make('article');
     card.className = 'loan-v1-empty';
     const details = make('details');
@@ -97,8 +98,14 @@
     }
     details.append(body);
     card.append(details);
-    if (record.decision === 'accepted') card.append(action('Download simulation agreement PDF', () => download(record)));
-    if (admin && record.decision === 'accepted' && !record.started_at) {
+    if (record.decision === 'accepted') card.append(action(live?'Download accepted agreement PDF':'Download test agreement PDF', () => download(record)));
+    if (admin && live && record.decision === 'accepted' && !record.started_at) {
+      card.append(action('Disburse funded loan', async () => {
+        if(!window.confirm('Confirm verified identity, accepted final agreement and reconciled partner funding. This credits real spendable funds to the customer Wallet.'))return;
+        await rpc('admin_disburse_wallet_loan_live_offer',{p_offer_id:record.id,p_confirmed:true});await load();
+      }));
+    }
+    if (admin && !live && record.decision === 'accepted' && !record.started_at) {
       card.append(action('Disburse test loan', async () => {
         if (!window.confirm('Credit the separate test ledger? No spendable funds or actual debt will be created.')) return;
         const started = await rpc('admin_start_wallet_loan_simulation', { p_offer_id: record.id });
@@ -108,34 +115,34 @@
     }
     if (!admin && !record.decision && Date.parse(record.expires_at) > Date.now()) {
       for (const decision of ['accepted', 'declined']) {
-        card.append(action(decision === 'accepted' ? 'Accept simulation offer' : 'Decline simulation offer', async () => {
+        card.append(action(decision === 'accepted' ? (live?'Accept loan offer':'Accept test offer') : 'Decline offer', async () => {
           details.open = true;
-          if (!window.confirm(decision === 'accepted' ? 'Accept this test-only offer? No funds or repayment obligation will be created.' : 'Decline this simulation offer?')) return;
-          await rpc('customer_decide_wallet_loan_simulation_offer', { p_offer_id: record.id, p_decision: decision });
+          if (!window.confirm(decision === 'accepted' ? (live?'Accept the final loan agreement, disclosed charges and repayment obligations?':'Accept this test offer? No funds or repayment obligation will be created.') : 'Decline this offer?')) return;
+          await rpc(live?'customer_decide_wallet_loan_live_offer':'customer_decide_wallet_loan_simulation_offer', { p_offer_id: record.id, p_decision: decision });
           await load();
         }));
       }
     }
-    if (admin && record.snapshot.loan_type === 'asset_secured' && record.started_at && record.remaining_kes === 0) {
+    if (admin && !live && record.snapshot.loan_type === 'asset_secured' && record.started_at && record.remaining_kes === 0) {
       card.append(action('Authorize simulated collateral clearance', async () => {
         const time = await rpc('admin_authorize_simulated_loan_asset_clearance', { p_offer_id: record.id });
         status.textContent = 'Simulated clearance recorded ' + when(time) + '. Physical custody is unchanged.';
       }));
     }
     if (record.started_at) {
-      const principal = Number(record.snapshot.simulated_net_disbursement_kes ?? record.snapshot.principal_kes);
+      const principal = Number(record.snapshot.net_disbursement_kes ?? record.snapshot.simulated_net_disbursement_kes ?? record.snapshot.principal_kes);
       const total = Number(record.snapshot.total_due_kes);
       const remaining = Number(record.remaining_kes);
       const receipt = make('section');
       receipt.className = 'loan-v1-terms';
-      receipt.append(make('strong', remaining === 0 ? 'Test loan fully repaid' : 'Test loan disbursed'),
-        make('p', 'Test credit: ' + money(principal) + ' (not spendable)'),
+      receipt.append(make('strong', remaining === 0 ? (live?'Loan fully repaid':'Test loan fully repaid') : (live?'Loan disbursed':'Test loan disbursed')),
+        make('p', live?'Wallet credit: '+money(principal):'Test credit: ' + money(principal) + ' (not spendable)'),
         make('p', 'Disbursement recorded: ' + when(record.started_at)),
-        make('p', 'Total due: ' + money(total) + ' · Test repayments recorded: ' + money(total - remaining)),
+        make('p', 'Total due: ' + money(total) + ' · '+(live?'Repayments recorded: ':'Test repayments recorded: ')+ money(total - remaining)),
         make('p', 'Due date: ' + (record.due_date || 'Not set')));
       card.append(receipt);
-      card.append(make('p', (record.snapshot.loan_type === 'rent_advance' ? 'Separate Rent Advance simulation balance: ' : 'Simulation outstanding: ') + money(record.remaining_kes)));
-      if (!admin && record.remaining_kes > 0) {
+      card.append(make('p', (live?'Outstanding: ':record.snapshot.loan_type === 'rent_advance' ? 'Separate Rent Advance test balance: ' : 'Test outstanding: ') + money(record.remaining_kes)));
+      if (!admin && !live && record.remaining_kes > 0) {
         const input = make('input');
         input.type = 'number';
         input.min = '0.01';
@@ -234,13 +241,19 @@
           status.textContent = 'Test application ready for Admin review. Open the normal Loans section to view it.';
         }));
       }
-      for (const row of result.terms || []) addTerms(row);
-      for (const row of result.offers || []) addRecord(row);
+      const [op,liveResult]=await Promise.all([client.rpc('get_loan_operating_state'),client.rpc(admin?'admin_list_wallet_loan_live_offers':'customer_list_wallet_loan_live_offers')]);
+      if(current!==revision)return;
+      operatingState=op.data??null;
+      const allRecords=[...(result.offers||[]),...(Array.isArray(liveResult.data)?liveResult.data:[])];
+      if(admin){for (const row of result.terms || []) addTerms(row);await renderLaunchControls(current);}
+      if(current!==revision)return;
+      if(!admin){introduction.textContent='Review your offers and download accepted agreements.';panel.hidden=allRecords.length===0;}
+      for (const row of allRecords) addRecord(row);
       if (rentRequests) {
         const state = await rpc('rent_advance_simulation_request_state', { p_admin: admin });
         if (current === revision && state.available) renderRentRequests(state);
       }
-      if (!records.childElementCount) records.append(make('p', 'No simulation offers yet.'));
+      if (!records.childElementCount) records.append(make('p', 'No loan offers yet.'));
     } catch (error) {
       if (current === revision) status.textContent = error.message;
     }
@@ -306,6 +319,33 @@
     rentRequests.append(form);
   }
 
+  async function renderLaunchControls(current) {
+    if(!launchControls)return;
+    const {data,error}=await client.rpc('admin_get_loan_launch_control');
+    if(current!==revision)return;
+    launchControls.replaceChildren();
+    if(error||!data){launchControls.hidden=true;return;}
+    launchControls.hidden=false;
+    launchControls.className='loan-v2-section';
+    launchControls.append(make('h4','Loan operating controls (Super Admin only)'),
+      make('p','Current mode: '+data.mode+' · Reconciled unallocated funding: '+money(data.unallocated_kes||0)),
+      make('p','Closed pauses new applications and disbursements. Testing uses non-spendable records. Live mode requires signed lawful partnership documents, real published agreements, a verified repayment account and reconciled partner funds.'));
+    const field=(name,value='')=>{const label=make('label',name),input=make('input');input.value=value||'';input.maxLength=200;label.append(input);launchControls.append(label);return input;};
+    const lender=field('Lawful lender name',data.lender_name),agreement=field('Signed partnership agreement reference',data.agreement_reference),review=field('Regulatory / legal verification reference',data.regulatory_review_reference);
+    const receipt=field('Verified funding transaction reference'),amount=field('Amount already received (KSh)');amount.type='number';amount.min='0.01';amount.step='0.01';
+    launchControls.append(action('Record reconciled funds', async()=>{
+      if(!window.confirm('Confirm that these funds have actually been received and reconciled under the signed lending partnership. This does not send or credit money.'))return;
+      await rpc('admin_record_loan_funding',{p_agreement_reference:agreement.value.trim(),p_receipt_reference:receipt.value.trim(),p_amount_kes:Number(amount.value),p_confirmed:true});await load();
+    }));
+    const buttons=make('div');buttons.className='loan-v1-actions';
+    for(const [mode,label] of [['closed','Pause all loans'],['testing','Enable testing'],['live','Activate real lending']]){
+      buttons.append(action(label,async()=>{
+        if(mode==='live'&&!window.confirm('Activate real loan applications using the legally verified current agreements and reconciled funds? Each real disbursement still requires separate approval.'))return;
+        await rpc('admin_set_loan_launch_control',{p_mode:mode,p_lender_name:lender.value.trim(),p_agreement_reference:agreement.value.trim(),p_regulatory_review_reference:review.value.trim(),p_confirmed:mode==='live'});await load();
+      }));
+    }
+    launchControls.append(buttons);
+  }
   const anchor = document.querySelector(admin ? '#adminLoanModule' : '#walletLoanPortfolio');
   if (!anchor) return;
   panel = make('section');
@@ -314,9 +354,9 @@
   status.setAttribute('role', 'status');
   records = make('div');
   terms = make('div');
-  panel.append(make('h4', 'Loan agreements & disbursements'), make('p', 'Test ledger only: approve the application, accept the offer, disburse the test loan, then submit repayments. No real funds or spendable wallet balance are created.'),
-    action('Refresh simulation records', load), status, terms);
-  if (admin) panel.append(editor());
+  introduction=make('p',admin?'Test and real loan records are separated. Real disbursements require reconciled funds and a separate approval.':'Review your offers and download accepted agreements.');
+  panel.append(make('h4', 'Loan offers & agreements'), introduction, action('Refresh loan records', load), status, terms);
+  if (admin) {launchControls=make('section');launchControls.hidden=true;panel.prepend(launchControls);panel.append(editor());}else panel.hidden=true;
   if (staging) {
     rentRequests = make('section');
     panel.append(rentRequests);
@@ -329,6 +369,8 @@
     records.replaceChildren();
     terms.replaceChildren();
     status.textContent = '';
+    if(launchControls){launchControls.replaceChildren();launchControls.hidden=true;}
+    if(!admin)panel.hidden=true;
     setTimeout(load, 0);
   });
   load();
