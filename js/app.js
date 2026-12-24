@@ -566,10 +566,13 @@
   const premiumEntryStatus = document.getElementById('premiumEntryStatus');
   const dashboardPremiumStatus = document.getElementById('dashboardPremiumStatus');
   const premiumConsentKey = 'leogo_premium_18_consent';
+  const premiumConsentOwnerKey = 'leogo_premium_18_consent_owner';
+  const premiumConsentOwner = () => window.leogoAuth?.getUser?.()?.id || 'guest';
+  const premiumConsentIsCurrent = () => sessionStorage.getItem(premiumConsentKey)==='accepted' && sessionStorage.getItem(premiumConsentOwnerKey)===premiumConsentOwner();
 
   const updateDashboardPremiumStatus = () => {
     if (!dashboardPremiumStatus) return;
-    const accepted = sessionStorage.getItem(premiumConsentKey) === 'accepted';
+    const accepted = premiumConsentIsCurrent();
     dashboardPremiumStatus.textContent = accepted
       ? '✓ Consent accepted for this browser session.'
       : 'Consent not completed for this session.';
@@ -598,7 +601,7 @@
   };
 
   openPremiumConsent?.addEventListener('click', () => {
-    if (sessionStorage.getItem(premiumConsentKey) === 'accepted') {
+    if (premiumConsentIsCurrent()) {
       premiumEntryStatus.textContent = '✓ Consent accepted for this session. Opening your Premium area…';
       window.leogoOpenCustomerView?.('premiumaccess');
       return;
@@ -615,7 +618,9 @@
       premiumConsentStatus.textContent = 'Both confirmations are required before entering Premium.';
       return;
     }
+    const owner=premiumConsentOwner();
     sessionStorage.setItem(premiumConsentKey, 'accepted');
+    sessionStorage.setItem(premiumConsentOwnerKey,owner);
     try {
       const premiumClient = window.leogoAuth?.client;
       const user = window.leogoAuth?.getUser?.() || null;
@@ -628,13 +633,26 @@
     } catch (error) {
       console.warn('Premium consent persistence deferred:', error);
     }
+    if(premiumConsentOwner()!==owner||!premiumConsentIsCurrent())return;
     document.dispatchEvent(new CustomEvent('leogo:premiumconsentaccepted', {
-      detail: { accepted: true }
+      detail: { accepted: true,userId:owner==='guest'?null:owner }
     }));
     updateDashboardPremiumStatus();
     closePremiumConsent();
     premiumEntryStatus.textContent = '✓ Consent accepted for this session.';
     window.leogoOpenCustomerView?.('premiumaccess');
+  });
+  document.addEventListener('leogo:authchange',(event)=>{
+    const owner=event.detail?.user?.id||'guest';
+    if(sessionStorage.getItem(premiumConsentOwnerKey)!==owner){
+      sessionStorage.removeItem(premiumConsentKey);sessionStorage.removeItem(premiumConsentOwnerKey);
+      if(premiumAgeConsent)premiumAgeConsent.checked=false;
+      if(premiumResponsibilityConsent)premiumResponsibilityConsent.checked=false;
+      if(enterPremiumArea)enterPremiumArea.disabled=true;
+      closePremiumConsent();
+      if(premiumEntryStatus)premiumEntryStatus.textContent='Confirm Premium age and responsibility consent for this account.';
+    }
+    updateDashboardPremiumStatus();
   });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && premiumConsentModal?.classList.contains('is-open')) closePremiumConsent();
@@ -1440,7 +1458,7 @@
     showRequestModal();
   });
   document.getElementById('openPremiumFromDashboard')?.addEventListener('click', () => {
-    if (sessionStorage.getItem(premiumConsentKey) === 'accepted') {
+    if (premiumConsentIsCurrent()) {
       premiumEntryStatus.textContent = '✓ Consent accepted for this session.';
       updateDashboardPremiumStatus();
       return;

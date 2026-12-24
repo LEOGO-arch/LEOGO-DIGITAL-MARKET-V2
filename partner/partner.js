@@ -74,7 +74,7 @@ let provider=null,providerServices=[],providerNotifications=[],providerJobs=[],p
 let transportProvider=null,transportVehicles=[],transportJobs=[],transportNotifications=[],transportSettlementAccounts=[],transportSettlementRequests=[],transportSettlements=[],transportEarningsReport=null,editingTransportVehicle=null,transportBasePinOnly=false;
 let accommodationProvider=null,accommodationNotifications=[],accommodationCatalogue=[],accommodationBookings=[];
 let premiumProfile=null,premiumNotifications=[],premiumMeetupRequests=[];
-let premiumPartnerChatRequestId=null,premiumPartnerChatTimer=null,premiumPartnerChatLoading=false;
+let premiumPartnerChatRequestId=null,premiumPartnerChatTimer=null,premiumPartnerChatLoading=false,premiumPartnerChatVersion=0;
 const INITIAL_SERVICE_AREAS=[
   {code:'KE041',name:'Siaya'},{code:'KE042',name:'Kisumu'},{code:'KE047',name:'Nairobi'},
   {code:'KE040',name:'Busia'},{code:'KE043',name:'Homa Bay'},{code:'KE044',name:'Migori'},
@@ -204,7 +204,9 @@ const partnerPaymentDestination=(account)=>{
 };
 async function mountPartnerSubscription(partnerType,shell){
   if(!currentUser||!shell)return;
+  const ownerId=currentUser.id;
   const {data,error}=await client.rpc('partner_get_billing_status',{p_partner_type:partnerType});
+  if(currentUser?.id!==ownerId)return;
   if(error){console.warn('Partner subscription status unavailable:',error);return;}
   shell.querySelectorAll('.partner-subscription-panel,.premium-acceptance-panel').forEach(node=>node.remove());
   const panel=document.createElement('section');
@@ -3406,6 +3408,7 @@ function setPremiumPublicProfileEditOpen(open){
 }
 
 async function renderPremiumProfile(){
+  const ownerId=currentUser?.id;
   hidePremiumBoot();
   premiumOnboarding.hidden=true;premiumReg.hidden=true;premiumPendingArea.hidden=true;premiumDashboard.hidden=true;
   const p=premiumProfile?.profile;
@@ -3418,8 +3421,11 @@ async function renderPremiumProfile(){
     $('#premiumDashboardName').textContent=p.display_name||'Premium Profile';
     $('#premiumSidebarStatus').textContent='APPROVED';
     $('#premiumApprovalMetric').textContent='Approved';
-    $('#premiumAvailabilityMetric').textContent=p.is_available?'Available':'Unavailable';
-    $('#premiumAvailabilityToggle').checked=Boolean(p.is_available);
+    const subscriptionActive=premiumProfile.subscription_active===true;
+    $('#premiumAvailabilityMetric').textContent=!subscriptionActive?'Hidden · Subscription inactive':p.is_available?'Available':'Unavailable';
+    $('#premiumAvailabilityToggle').checked=Boolean(p.is_available&&subscriptionActive);
+    $('#premiumAvailabilityToggle').disabled=!subscriptionActive;
+    status($('#premiumAvailabilityStatus'),subscriptionActive?'':'Profile is hidden until a subscription is active. Your existing availability preference is retained.');
 
     const photo=await premiumSignedUrl(p.profile_picture_path);
     const galleryBySlot={};
@@ -3430,6 +3436,7 @@ async function renderPremiumProfile(){
       }
     }
 
+    if(currentUser?.id!==ownerId||premiumProfile?.profile!==p)return;
     const infoHtml=
       '<div class="premium-profile-info-grid">'+
         '<div><small>Display name / username</small><strong>'+escapeHtml(p.display_name||'—')+'</strong></div>'+
@@ -3473,6 +3480,8 @@ async function renderPremiumProfile(){
     $('#premiumPendingMessage').textContent=premiumStatusCopy(state);
     $('#premiumApplicationSummary').innerHTML=rows.map(([label,value])=>'<div><small>'+escapeHtml(label)+'</small><strong>'+escapeHtml(value??'—')+'</strong></div>').join('');
     $('#editPremiumApplication').hidden=!['changes_requested','rejected','draft'].includes(state);
+    const billingSlot=$('#premiumPendingBilling');
+    if(billingSlot){billingSlot.hidden=!['submitted','under_review'].includes(state);if(!billingSlot.hidden)await mountPartnerSubscription('premium',billingSlot).catch(()=>{});}
   }
 }
 
@@ -3520,13 +3529,14 @@ async function premiumPartnerSignedChatPhoto(path){
   const {data,error}=await client.storage.from('premium-chat-media').createSignedUrl(path,600);
   return error?'':(data?.signedUrl||'');
 }
-async function renderPremiumPartnerChatMessages(messages=[]){
-  if(!premiumPartnerMessageList)return;
+async function renderPremiumPartnerChatMessages(messages=[],isCurrent=()=>true){
+  if(!premiumPartnerMessageList||!isCurrent())return;
   if(!messages.length){
     premiumPartnerMessageList.innerHTML='<div class="premium-partner-chat-empty"><span>💬</span><strong>Private conversation</strong><small>You can chat before accepting this meetup request.</small></div>';
     return;
   }
   const enriched=await Promise.all(messages.map(async(message)=>({...message,photo_url:message.photo_path?await premiumPartnerSignedChatPhoto(message.photo_path):''})));
+  if(!isCurrent())return;
   premiumPartnerMessageList.innerHTML=enriched.map(message=>{
     const mine=message.sender_role==='profile';
     const body=String(message.body||'');
@@ -3539,14 +3549,17 @@ async function renderPremiumPartnerChatMessages(messages=[]){
   }).join('');
 }
 async function loadPremiumPartnerChat({scroll=false,silent=false}={}){
-  if(!premiumPartnerChatRequestId||premiumPartnerChatLoading)return;
+  if(!currentUser||!premiumPartnerChatRequestId||premiumPartnerChatLoading)return;
+  const ownerId=currentUser.id,requestId=premiumPartnerChatRequestId,version=premiumPartnerChatVersion;
+  const isCurrent=()=>currentUser?.id===ownerId&&premiumPartnerChatRequestId===requestId&&premiumPartnerChatVersion===version;
   premiumPartnerChatLoading=true;
   if(!silent&&premiumPartnerChatStatus)premiumPartnerChatStatus.textContent='Loading chat…';
   try{
     const [openResult,messageResult]=await Promise.all([
-      client.rpc('premium_open_chat',{p_request_id:premiumPartnerChatRequestId}),
-      client.rpc('premium_list_chat_messages',{p_request_id:premiumPartnerChatRequestId})
+      client.rpc('premium_open_chat',{p_request_id:requestId}),
+      client.rpc('premium_list_chat_messages',{p_request_id:requestId})
     ]);
+    if(!isCurrent())return;
     if(openResult.error)throw openResult.error;
     if(messageResult.error)throw messageResult.error;
     const info=openResult.data||{};
@@ -3554,28 +3567,40 @@ async function loadPremiumPartnerChat({scroll=false,silent=false}={}){
     $('#premiumPartnerChatState').textContent=info.contact_released
       ? 'Meetup accepted · Contact details are released according to Premium rules.'
       : 'Awaiting your decision · Contact details remain hidden.';
-    await renderPremiumPartnerChatMessages(Array.isArray(messageResult.data)?messageResult.data:[]);
-    await client.rpc('premium_mark_chat_read',{p_request_id:premiumPartnerChatRequestId});
+    await renderPremiumPartnerChatMessages(Array.isArray(messageResult.data)?messageResult.data:[],isCurrent);
+    if(!isCurrent())return;
+    if(premiumPartnerChatForm)for(const control of premiumPartnerChatForm.querySelectorAll('input,textarea,button'))control.disabled=!info.chat_enabled;
+    await client.rpc('premium_mark_chat_read',{p_request_id:requestId});
+    if(!isCurrent())return;
     if(premiumPartnerChatStatus)premiumPartnerChatStatus.textContent='';
     if(scroll&&premiumPartnerMessageList)window.setTimeout(()=>{premiumPartnerMessageList.scrollTop=premiumPartnerMessageList.scrollHeight;},20);
   }catch(error){
+    if(!isCurrent())return;
+    if(premiumPartnerMessageList)premiumPartnerMessageList.replaceChildren();
+    if(premiumPartnerChatForm)for(const control of premiumPartnerChatForm.querySelectorAll('input,textarea,button'))control.disabled=true;
     if(premiumPartnerChatStatus)premiumPartnerChatStatus.textContent=error?.message||'Premium chat could not load.';
-  }finally{premiumPartnerChatLoading=false;}
+  }finally{if(isCurrent())premiumPartnerChatLoading=false;}
 }
 function closePremiumPartnerChat(){
   if(premiumPartnerChatTimer){clearInterval(premiumPartnerChatTimer);premiumPartnerChatTimer=null;}
-  premiumPartnerChatRequestId=null;
+  ++premiumPartnerChatVersion;premiumPartnerChatLoading=false;premiumPartnerChatRequestId=null;
+  premiumPartnerMessageList?.replaceChildren();if(premiumPartnerChatMessage)premiumPartnerChatMessage.value='';
+  if(premiumPartnerChatStatus)premiumPartnerChatStatus.textContent='';
+  if(premiumPartnerChatForm)for(const control of premiumPartnerChatForm.querySelectorAll('input,textarea,button'))control.disabled=true;
+  if($('#premiumPartnerChatTitle'))$('#premiumPartnerChatTitle').textContent='Premium chat';if($('#premiumPartnerChatState'))$('#premiumPartnerChatState').textContent='';
   if(premiumPartnerPhotoInput)premiumPartnerPhotoInput.value='';
   if(premiumPartnerPhotoName){premiumPartnerPhotoName.hidden=true;premiumPartnerPhotoName.textContent='';}
   if(premiumPartnerChatModal){premiumPartnerChatModal.hidden=true;premiumPartnerChatModal.setAttribute('aria-hidden','true');}
   document.body.classList.remove('premium-partner-chat-open');
 }
 async function openPremiumPartnerChat(requestId){
-  if(!requestId)return;
+  if(!requestId||!currentUser)return;
+  closePremiumPartnerChat();const ownerId=currentUser.id,version=premiumPartnerChatVersion;
   premiumPartnerChatRequestId=requestId;
   if(premiumPartnerChatModal){premiumPartnerChatModal.hidden=false;premiumPartnerChatModal.setAttribute('aria-hidden','false');}
   document.body.classList.add('premium-partner-chat-open');
   await loadPremiumPartnerChat({scroll:true});
+  if(currentUser?.id!==ownerId||premiumPartnerChatVersion!==version||!premiumPartnerChatRequestId)return;
   if(premiumPartnerChatTimer)clearInterval(premiumPartnerChatTimer);
   premiumPartnerChatTimer=window.setInterval(()=>{
     if(!premiumPartnerChatModal?.hidden&&document.visibilityState==='visible')loadPremiumPartnerChat({scroll:false,silent:true});
@@ -3713,23 +3738,27 @@ async function renderPremiumMeetupRequests(){
     return;
   }
   target.className='premium-request-list';
+  const ownerId=currentUser?.id;
   const enriched=await Promise.all(premiumMeetupRequests.map(async item=>({...item,image_url:await premiumCustomerSignedPhoto(item.customer_profile_picture_path)})));
+  if(currentUser?.id!==ownerId)return;
   target.innerHTML=enriched.map(item=>
     '<article class="premium-request-card '+(item.request_status==='submitted'?'needs-action':'')+'">'+
       '<div class="premium-request-photo">'+(item.image_url?'<img src="'+escapeHtml(item.image_url)+'" alt="">':'<span>👤</span>')+'</div>'+
       '<div class="premium-request-copy">'+
-        '<div class="premium-request-head"><div><span>PREMIUM CUSTOMER</span><h4>'+escapeHtml(item.customer_sex||'Customer')+' · '+Number(item.customer_age||0)+' years</h4><small>📍 '+escapeHtml(item.customer_location||'—')+'</small></div><b>'+escapeHtml(premiumRequestStatusLabel(item.request_status))+'</b></div>'+
+        '<div class="premium-request-head"><div><span>PREMIUM CUSTOMER</span><h4>'+escapeHtml(item.customer_sex||'Customer')+(item.customer_age?' · '+Number(item.customer_age)+' years':' · Subscription access paused')+'</h4><small>📍 '+escapeHtml(item.customer_location||'—')+'</small></div><b>'+escapeHtml(premiumRequestStatusLabel(item.request_status))+'</b></div>'+
         (item.customer_message?'<p><strong>Message:</strong> '+escapeHtml(item.customer_message)+'</p>':'')+
         (item.profile_response?'<p><strong>Your response:</strong> '+escapeHtml(item.profile_response)+'</p>':'')+
         (item.request_status==='accepted'&&item.customer_phone?'<div class="premium-request-contact"><small>CONTACT RELEASED AFTER ACCEPTANCE</small><a href="tel:'+escapeHtml(item.customer_phone)+'">'+escapeHtml(item.customer_phone)+'</a></div>':'')+
-        (['submitted','accepted'].includes(item.request_status)?'<div class="premium-request-actions '+(item.request_status==='accepted'?'chat-only':'')+'"><button type="button" class="premium-request-chat-button" data-premium-request-chat="'+escapeHtml(item.request_id)+'">💬 Chat</button>'+(item.request_status==='submitted'?'<button type="button" data-premium-request-action="accept" data-premium-request-id="'+escapeHtml(item.request_id)+'">Accept Request</button><button type="button" class="danger" data-premium-request-action="reject" data-premium-request-id="'+escapeHtml(item.request_id)+'">Reject</button>':'')+'</div>':'')+
+        (['submitted','accepted'].includes(item.request_status)?'<div class="premium-request-actions '+(item.request_status==='accepted'?'chat-only':'')+'">'+(item.customer_age?'<button type="button" class="premium-request-chat-button" data-premium-request-chat="'+escapeHtml(item.request_id)+'">💬 Chat</button>':'')+(item.request_status==='submitted'?(item.customer_age?'<button type="button" data-premium-request-action="accept" data-premium-request-id="'+escapeHtml(item.request_id)+'">Accept Request</button>':'')+'<button type="button" class="danger" data-premium-request-action="reject" data-premium-request-id="'+escapeHtml(item.request_id)+'">Reject</button>':'')+'</div>':'')+
       '</div>'+
     '</article>'
   ).join('');
 }
 async function loadPremiumMeetupRequests(){
   if(!currentUser||premiumProfile?.profile?.application_status!=='approved')return;
+  const ownerId=currentUser.id;
   const {data,error}=await client.rpc('premium_partner_list_meetup_requests');
+  if(currentUser?.id!==ownerId)return;
   if(error)throw error;
   premiumMeetupRequests=Array.isArray(data)?data:[];
   await renderPremiumMeetupRequests();
@@ -3760,20 +3789,24 @@ async function respondPremiumMeetupRequest(button){
 
 async function loadPremiumProfile(){
   if(!currentUser)return;
+  const ownerId=currentUser.id;
   showPremiumBoot();
   try{
     const {data,error}=await client.rpc('premium_partner_get_own_profile');
+    if(currentUser?.id!==ownerId)return;
     if(error)throw error;
     premiumProfile=data||null;
     await cleanupPremiumPartnerMedia().catch(()=>{});
+    if(currentUser?.id!==ownerId)return;
     await renderPremiumProfile();
+    if(currentUser?.id!==ownerId)return;
     if(premiumProfile){
       await Promise.all([
         loadPremiumNotifications().catch(()=>{}),
         premiumProfile?.profile?.application_status==='approved'?loadPremiumMeetupRequests().catch(()=>{}):Promise.resolve()
       ]);
     }
-  }catch(error){showPremiumBoot(error?.message||'Premium Profile could not load.',true);}
+  }catch(error){if(currentUser?.id===ownerId)showPremiumBoot(error?.message||'Premium Profile could not load.',true);}
 }
 async function openPremiumRole(){
   activeRole='premium';
@@ -3804,6 +3837,9 @@ function openPremiumRegistration(editExisting=false){
 premiumReg?.addEventListener('submit',async(event)=>{
   event.preventDefault();
   const button=event.submitter,original=button?.textContent||'Submit';
+  if(!currentUser)return;
+  const ownerId=currentUser.id;
+  const paymentRef=$('#premiumPartnerSubscriptionReference').value.trim(),paymentPeriod=$('#premiumPartnerSubscriptionPeriod').value;
   if(button){button.disabled=true;button.textContent='Submitting…';}
   try{
     const profileFile=$('#premiumPartnerProfilePhoto').files?.[0];
@@ -3813,9 +3849,12 @@ premiumReg?.addEventListener('submit',async(event)=>{
     let profilePath=$('#premiumPartnerProfilePhoto').dataset.existingPath||'';
     let idPath=$('#premiumPartnerIdDocument').dataset.existingPath||'';
     if(profileFile)profilePath=await uploadPremiumPartnerFile('premium-profile-media',profileFile,5*1024*1024);
+    if(currentUser?.id!==ownerId)return;
     if(idFile)idPath=await uploadPremiumPartnerFile('premium-verification',idFile,8*1024*1024);
+    if(currentUser?.id!==ownerId)return;
     const existingGallery=(premiumProfile?.gallery||[]).map(item=>item.media_path);
     const galleryPaths=galleryFiles.length?await Promise.all(galleryFiles.map(file=>uploadPremiumPartnerFile('premium-profile-media',file,5*1024*1024))):existingGallery;
+    if(currentUser?.id!==ownerId)return;
     const {data,error}=await client.rpc('submit_premium_partner_profile',{
       p_display_name:$('#premiumPartnerDisplayName').value.trim(),
       p_profile_picture_path:profilePath,
@@ -3834,15 +3873,27 @@ premiumReg?.addEventListener('submit',async(event)=>{
       p_privacy_consent:$('#premiumPartnerPrivacyConsent').checked
     });
     if(error)throw error;
+    if(currentUser?.id!==ownerId)return;
     premiumProfile=data;
-    if($('#premiumPartnerSubscriptionReference').value.trim()){
-      const payment=await client.rpc('partner_submit_subscription_payment',{p_partner_type:'premium',p_billing_period:$('#premiumPartnerSubscriptionPeriod').value,p_payment_reference:$('#premiumPartnerSubscriptionReference').value.trim()});
-      if(payment.error)throw payment.error;
+    let paymentFailed=false;
+    if(paymentRef){
+      try{
+        const payment=await client.rpc('partner_submit_subscription_payment',{p_partner_type:'premium',p_billing_period:paymentPeriod,p_payment_reference:paymentRef});
+        if(payment.error)throw payment.error;
+      }catch(_error){paymentFailed=true;}
     }
+    if(currentUser?.id!==ownerId)return;
     status($('#premiumRegistrationStatus'),'Premium Profile submitted to LEOGO Admin for approval.','success');
-    await renderPremiumProfile();await loadPremiumNotifications().catch(()=>{});
-  }catch(error){status($('#premiumRegistrationStatus'),error?.message||'Premium Profile application could not be submitted.','error');}
-  finally{if(button){button.disabled=false;button.textContent=original;}}
+    await renderPremiumProfile();
+    if(currentUser?.id!==ownerId)return;
+    if(paymentFailed){
+      status($('#premiumPendingPaymentStatus'),'Your profile was submitted. The payment response could not be confirmed. Check the subscription status below; if payment is not already recorded, retry using the same reference. Do not pay again.','error');
+      const recovery=$('#premiumPendingBilling [data-partner-subscription-form]');
+      if(recovery){recovery.elements.period.value=paymentPeriod;recovery.elements.reference.value=paymentRef;}
+    }else status($('#premiumPendingPaymentStatus'),'Profile received. Any submitted payment awaits independent Admin verification.','success');
+    await loadPremiumNotifications().catch(()=>{});
+  }catch(error){if(currentUser?.id===ownerId)status($('#premiumRegistrationStatus'),error?.message||'Premium Profile application could not be submitted. Please refresh first to check whether it was received.','error');}
+  finally{if(button&&currentUser?.id===ownerId){button.disabled=false;button.textContent=original;}}
 });
 $('#showPremiumRegistration')?.addEventListener('click',()=>openPremiumRegistration(false));
 $('#editPremiumApplication')?.addEventListener('click',()=>openPremiumRegistration(true));
@@ -6059,6 +6110,11 @@ async function applyPartnerSession(session){
   }
   const generation=++partnerSessionGeneration;
   if(!incomingUser||currentUser?.id!==incomingUser.id){
+    closePremiumPartnerChat();
+    premiumProfile=null;premiumNotifications=[];premiumMeetupRequests=[];
+    for(const form of [premiumReg,$('#premiumPublicProfileEditForm')]){form?.reset();form?.querySelectorAll('[data-existing-path]').forEach(node=>delete node.dataset.existingPath);}
+    for(const id of ['premiumPublicProfileSummary','premiumApplicationSummary','premiumRequestList','premiumNotificationList','premiumPendingBilling'])$('#'+id)?.replaceChildren();
+    if($('#premiumPendingPaymentStatus'))$('#premiumPendingPaymentStatus').textContent='';
     if(currentUser)clearSellerNavigation(currentUser.id);
     invalidateSellerBoot();
     if(currentUser&&incomingUser&&currentUser.id!==incomingUser.id){

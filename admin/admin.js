@@ -7239,7 +7239,7 @@
       ['Real name',customer.real_name],['Email',customer.email],['Phone',customer.phone],['ID number',customer.id_number],
       ['Sex',customer.sex],['Age',customer.age],['Location',customer.location],['Application status',customer.application_status],
       ['Submitted',formatDate(customer.submitted_at,true)],['Approved',formatDate(customer.approved_at,true)],
-      ['Age consent',customer.age_consent ? 'Yes':'No'],['Responsibility consent',customer.responsibility_consent ? 'Yes':'No'],
+      ['Age consent',customer.age_consent ? 'Yes':'No'],['18+ identity evidence',customer.id_document_path?'Document recorded — physically verify age and identity':'Missing ID document — verify age and identity before real operation'],['Responsibility consent',customer.responsibility_consent ? 'Yes':'No'],
       ['Privacy consent',customer.privacy_consent ? 'Yes':'No'],['Membership status',customer.membership_status || 'None'],
       ['Effective subscription',subscription],['Plan',customer.plan_name || 'None'],['Plan price',customer.plan_amount_kes ? formatMoney(customer.plan_amount_kes):'—'],
       ['Duration',customer.duration_hours ? customer.duration_hours + ' hours':'—'],['Starts',formatDate(customer.membership_starts_at,true)],['Expires',formatDate(customer.membership_ends_at,true)],
@@ -7390,7 +7390,7 @@
       };
       const rows = premiumProfileRecordRows(record);
       $('#premiumProfileRecordTitle').textContent = record.profile.display_name || summary.display_name || 'Premium Profile';
-      $('#premiumProfileRecordSummary').innerHTML = `<div><span>Application</span><strong>${escapeHtml(record.profile.application_status || '—')}</strong></div><div><span>Directory</span><strong>${record.profile.is_available ? 'Available' : 'Not available'}</strong></div><div><span>Location</span><strong>${escapeHtml(record.profile.general_location || '—')}</strong></div><div><span>Approved</span><strong>${escapeHtml(formatDate(record.profile.approved_at, true))}</strong></div>`;
+      $('#premiumProfileRecordSummary').innerHTML = `<div><span>Application</span><strong>${escapeHtml(record.profile.application_status || '—')}</strong></div><div><span>Directory</span><strong>${record.profile.is_available ? 'Availability preference on; active subscription required' : 'Not available'}</strong></div><div><span>Location</span><strong>${escapeHtml(record.profile.general_location || '—')}</strong></div><div><span>Approved</span><strong>${escapeHtml(formatDate(record.profile.approved_at, true))}</strong></div>`;
       $('#premiumProfileRecordGrid').innerHTML = rows.length
         ? rows.map(([label,value]) => `<div><small>${escapeHtml(label)}</small><strong>${escapeHtml(typeof value === 'boolean' ? (value ? 'Yes' : 'No') : value)}</strong></div>`).join('')
         : '<div><small>Record</small><strong>No retained detail fields are available.</strong></div>';
