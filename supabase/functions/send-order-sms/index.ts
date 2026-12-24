@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
+import { isWalletStatusJob, canDispatchWalletStatus, claimWalletStatus, explicitWalletSmsAcceptance } from "./wallet-status-policy.mjs";
 
 const AFRINET_ENDPOINT = "https://bulksms.afrinettelecom.co.ke/api/services/sendsms/";
 
@@ -84,16 +85,38 @@ Deno.serve(async (req: Request) => {
   if (jobError || !job) return json({ error: "SMS job not found" }, 404);
   if (job.sent_at || job.status === "sent") return json({ ok: true, duplicate: true });
 
+  const walletStatus=isWalletStatusJob(job);
+  if(walletStatus && !canDispatchWalletStatus(job)) return json({ok:true,skipped:true});
   const nextAttemptCount = Number(job.attempt_count || 0) + 1;
-  await supabase.from("order_sms_outbox").update({
+  const claimUpdate=supabase.from("order_sms_outbox").update({
     status: "sending",
     attempt_count: nextAttemptCount,
     last_attempt_at: new Date().toISOString(),
     last_error: null,
     updated_at: new Date().toISOString(),
   }).eq("id", job.id);
+  if(walletStatus){
+    // Status messages are idempotently claimed, so overlapping dispatch and retry cannot both send.
+    const {data:claim,error:claimError}=await claimWalletStatus(claimUpdate,job);
+    if(claimError)return json({error:"SMS job could not be claimed"},500);
+    if(!claim)return json({ok:true,duplicate:true});
+  }else{
+    // Preserve the existing dispatch behavior for all non-wallet SMS.
+    await claimUpdate;
+  }
 
   try {
+    if(walletStatus){
+      const {data:valid,error:recipientError}=await supabase.rpc("edge_wallet_withdrawal_sms_recipient_valid",{p_job_id:job.id,p_delivery_token:token});
+      if(recipientError)throw new Error("Wallet SMS recipient verification unavailable");
+      if(valid!==true){
+        // A changed/unverified phone is never a destination for withdrawal data; keep an audit record
+        // and stop automatic retries. The customer's in-app notification remains available.
+        const {error:stopError}=await supabase.from("order_sms_outbox").update({status:"failed",last_error:"Verified withdrawal contact no longer matches; check in-app notification.",next_attempt_at:"infinity",updated_at:new Date().toISOString()}).eq("id",job.id).eq("status","sending");
+        if(stopError)return json({error:"SMS recipient suppression could not be recorded"},500);
+        return json({ok:false,skipped:true});
+      }
+    }
     const partnerID = getRequiredEnv("AFRINET_PARTNER_ID");
     const apikey = getRequiredEnv("AFRINET_API_KEY");
     const shortcode = getRequiredEnv("AFRINET_SENDER_ID");
@@ -103,6 +126,7 @@ Deno.serve(async (req: Request) => {
 
     const response = await fetch(AFRINET_ENDPOINT, {
       method: "POST",
+      signal: walletStatus ? AbortSignal.timeout(12000) : undefined,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         apikey,
@@ -125,8 +149,8 @@ Deno.serve(async (req: Request) => {
     const code = providerCode(responseBody);
     const description = providerDescription(responseBody);
 
-    if (!response.ok || (code !== null && code !== 200)) {
-      throw new Error(description || `Afrinet rejected SMS with HTTP ${response.status}`);
+    if (walletStatus ? !explicitWalletSmsAcceptance(response.ok,code) : (!response.ok || (code !== null && code !== 200))) {
+      throw new Error(walletStatus ? "Wallet status SMS provider rejected the request" : description || `Afrinet rejected SMS with HTTP ${response.status}`);
     }
 
     const providerMessageId =
@@ -142,7 +166,7 @@ Deno.serve(async (req: Request) => {
           )
         : "";
 
-    await supabase.from("order_sms_outbox").update({
+    const {error:sentRecordError}=await supabase.from("order_sms_outbox").update({
       status: "sent",
       sent_at: new Date().toISOString(),
       provider_message_id: providerMessageId || null,
@@ -151,16 +175,25 @@ Deno.serve(async (req: Request) => {
       updated_at: new Date().toISOString(),
     }).eq("id", job.id);
 
-    console.log("LEOGO order SMS accepted", {
-      jobId: job.id,
-      eventKey: job.event_key,
-      phoneLast4: mobile.slice(-4),
-      providerCode: code ?? 200,
-    });
+    if(walletStatus){
+      if(sentRecordError){
+        // Provider accepted, but the DB result was uncertain. Keep the claim and never auto-resend an ambiguous payment notice.
+        console.error("Wallet status SMS provider accepted but recording failed");
+        return json({ok:false,recording_failed:true},500);
+      }
+      console.log("LEOGO wallet status SMS accepted");
+    }else{
+      console.log("LEOGO order SMS accepted", {
+        jobId: job.id,
+        eventKey: job.event_key,
+        phoneLast4: mobile.slice(-4),
+        providerCode: code ?? 200,
+      });
+    }
 
     return json({ ok: true });
   } catch (error) {
-    const message = String((error as Error)?.message || error || "SMS send failed").slice(0, 900);
+    const message = walletStatus ? "Wallet status SMS delivery unavailable" : String((error as Error)?.message || error || "SMS send failed").slice(0, 900);
     const finalFailure = nextAttemptCount >= 5;
     const retryMinutes = Math.min(nextAttemptCount * 3, 15);
     const nextAttempt = finalFailure
@@ -174,13 +207,16 @@ Deno.serve(async (req: Request) => {
       updated_at: new Date().toISOString(),
     }).eq("id", job.id);
 
-    console.error("LEOGO order SMS failed", {
-      jobId: job.id,
-      eventKey: job.event_key,
-      attempt: nextAttemptCount,
-      message,
-    });
-
+    if(walletStatus){
+      console.error("LEOGO wallet status SMS delivery failed",{attempt:nextAttemptCount});
+    }else{
+      console.error("LEOGO order SMS failed", {
+        jobId: job.id,
+        eventKey: job.event_key,
+        attempt: nextAttemptCount,
+        message,
+      });
+    }
     return json({ ok: false, retry_scheduled: !finalFailure }, 200);
   }
 });
