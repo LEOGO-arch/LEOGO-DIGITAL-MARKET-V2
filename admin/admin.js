@@ -1688,6 +1688,7 @@
     approve.hidden = awaitingCorrection;
     $('#reviewNotesLabel').textContent = kind==='health_medicine_product' ? 'Classification verification evidence (approval: Classification verified: category and source; otherwise correction reason)' : requestChanges.hidden ? 'Admin notes / reason' : 'Admin notes / correction request';
     const walletWithdrawal=kind==='wallet_withdrawal';
+    if(walletWithdrawal){const amount=Number(item.payload?.requested_amount_kes||0),fee=Number(item.payload?.withdrawal_fee_kes||0);const el=document.createElement('p');el.className='locked-front-note';el.textContent='Payout amount: '+formatMoney(amount)+' · Withdrawal charge: '+formatMoney(fee)+' · Total wallet debit: '+formatMoney(amount+fee)+'. Transfer only the payout amount.';$('#reviewDetails').append(el);}
     const walletVerified=walletWithdrawal&&Boolean(item.payload?.contacted_at)&&item.payload?.admin_notes==='Customer identity, callback and payout ownership independently verified.';
     const walletNeedsContact=walletWithdrawal&&item.status==='pending_call'&&!walletVerified;
     const walletProcessing=walletWithdrawal&&item.status==='approved_processing';
@@ -6286,6 +6287,41 @@
     });
   };
 
+  let loadedWithdrawalTariff=null;
+  let withdrawalTariffDirty=false;
+  const withdrawalTariffRow=(band={})=>{
+    const row=document.createElement('div');row.className='form-grid four';
+    row.innerHTML='<label><span>From (KSh)</span><input data-band="min" type="number" min="0.01" max="10000000" step="0.01" placeholder="100" required></label><label><span>Through (KSh)</span><input data-band="max" type="number" min="0.01" max="10000000" step="0.01" placeholder="1000" required></label><label><span>Withdrawal charge (KSh)</span><input data-band="fee" type="number" min="0" step="0.01" placeholder="13" required></label><button type="button" data-band-remove>Remove</button>';
+    ['min','max','fee'].forEach(k=>row.querySelector('[data-band="'+k+'"]').value=band[k]??'');
+    row.querySelector('[data-band-remove]').addEventListener('click',()=>{row.remove();withdrawalTariffDirty=true;});
+    return row;
+  };
+  const renderWithdrawalTariff=(data)=>{
+    loadedWithdrawalTariff=data;withdrawalTariffDirty=false;
+    const form=$('#walletWithdrawalChargesForm'),host=$('#walletWithdrawalTariffRows');
+    if(!form||!host)return;
+    form.elements.enabled.checked=Boolean(data.enabled);
+    host.replaceChildren(...(data.bands||[]).map(withdrawalTariffRow));
+    setFormStatus($('#walletWithdrawalTariffStatus'),data.enabled?'Withdrawal charges are enabled.':'Withdrawal charges are off; existing zero-fee operation is preserved.','info');
+  };
+  const loadWithdrawalTariff=async (force=false)=>{
+    const form=$('#walletWithdrawalChargesForm');if(!form)return;
+    const allowed=adminHas('fees.manage');form.hidden=!allowed;
+    if(!allowed||(!force&&withdrawalTariffDirty))return;
+    const {data,error}=await db.rpc('admin_get_wallet_withdrawal_tariff');
+    if(error){loadedWithdrawalTariff=null;setFormStatus($('#walletWithdrawalTariffStatus'),friendlyError(error),'error');return;}
+    renderWithdrawalTariff(data);
+  };
+  const saveWithdrawalTariff=async event=>{
+    event.preventDefault();if(!adminHas('fees.manage')||!loadedWithdrawalTariff)return;
+    const form=event.currentTarget;
+    const bands=[...$('#walletWithdrawalTariffRows').children].map(row=>Object.fromEntries(['min','max','fee'].map(k=>[k,Number(row.querySelector('[data-band="'+k+'"]').value)])));
+    await withButtonLock(event.submitter,'Saving…',async()=>{
+      const {data,error}=await db.rpc('admin_save_wallet_withdrawal_tariff',{p_enabled:form.elements.enabled.checked,p_bands:bands,p_revision:loadedWithdrawalTariff.revision});
+      if(error){setFormStatus($('#walletWithdrawalTariffStatus'),friendlyError(error),'error');return;}
+      renderWithdrawalTariff(data);setFormStatus($('#walletWithdrawalTariffStatus'),'Withdrawal transaction charges saved and audited.','success');await loadAuditLog();
+    });
+  };
   const loadWalletSettings = async () => {
     const { data, error } = await db.from('wallet_settings').select('*').eq('id', 1).single();
     if (error) throw error;
@@ -6296,6 +6332,7 @@
     $('#walletStatementSummary').textContent = formatMoney(data.statement_fee_per_200_kes);
     $('#walletRewardMinimumSummary').textContent = formatMoney(data.reward_minimum_spend_kes);
     $('#walletRewardRateSummary').textContent = `${Number(data.reward_rate || 0) * 100}%`;
+    await loadWithdrawalTariff();
   };
   const saveWalletSettings = async (event) => {
     event.preventDefault();
@@ -8640,6 +8677,10 @@
       renderCustomerThemePreview();
     });
     $('#walletFeesForm').addEventListener('submit', saveWalletSettings);
+    $('#walletWithdrawalChargesForm')?.addEventListener('submit',saveWithdrawalTariff);
+    $('#walletWithdrawalChargesForm')?.addEventListener('input',()=>{withdrawalTariffDirty=true;});
+    $('#walletWithdrawalAddBand')?.addEventListener('click',()=>{if(!loadedWithdrawalTariff)return;$('#walletWithdrawalTariffRows').append(withdrawalTariffRow());withdrawalTariffDirty=true;});
+    $('#walletWithdrawalReloadTariff')?.addEventListener('click',()=>loadWithdrawalTariff(true));
     $('#transportFinanceSettingsForm')?.addEventListener('submit', saveTransportFinanceSettings);
     $('#marketplaceDistancePricingForm')?.addEventListener('submit',saveMarketplaceDistancePricing);
     $('#transportDistanceGuidanceForm')?.addEventListener('submit',saveTransportDistanceGuidanceRate);

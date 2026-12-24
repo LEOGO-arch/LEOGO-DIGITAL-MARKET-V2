@@ -7,7 +7,7 @@ declare
  d uuid; x jsonb; ch uuid; code text; wd uuid; wrong_code text;
 begin
  begin
-  if has_function_privilege('authenticated','public.wallet_issue_withdrawal_otp(uuid,uuid,numeric,text,text,text,uuid,text)','execute') or has_function_privilege('anon','public.confirm_wallet_withdrawal_otp(uuid,text)','execute') or has_function_privilege('authenticated','private.submit_wallet_withdrawal(numeric,text,text,text,uuid,text)','execute') or has_table_privilege('authenticated','private.wallet_withdrawal_otp','select') then raise exception 'OTP secrets or legacy bypass exposed'; end if;
+  if has_function_privilege('authenticated','public.wallet_issue_withdrawal_otp(uuid,uuid,numeric,text,text,text,uuid,text,numeric)','execute') or has_function_privilege('anon','public.confirm_wallet_withdrawal_otp(uuid,text)','execute') or has_function_privilege('authenticated','private.submit_wallet_withdrawal(numeric,text,text,text,uuid,text)','execute') or has_table_privilege('authenticated','private.wallet_withdrawal_otp','select') then raise exception 'OTP secrets or legacy bypass exposed'; end if;
   insert into auth.users(id,email,phone,phone_confirmed_at) values(u,'otp-qa-'||u||'@example.invalid','254199000001',now()-interval '2 days'),(o,'otp-qa-'||o||'@example.invalid',null,null),(a,'otp-qa-'||a||'@example.invalid',null,null);
   insert into auth.sessions(id,user_id) values(sid,u),(sid2,u),(osid,o);
   insert into public.admin_users(user_id,display_name,role,status) values(a,'QA only','super_admin','active');
@@ -21,10 +21,10 @@ begin
   x:=public.set_wallet_withdrawal_pin('4826',null);if x->>'success'<>'true' then raise exception 'PIN setup failed';end if;
   x:=public.submit_wallet_withdrawal(100,'mpesa','QA only','0199000001',req,'4826');if x->>'code'<>'otp_required' then raise exception 'old client bypassed OTP';end if;
   execute 'reset role';execute 'set local role service_role';
-  x:=public.wallet_issue_withdrawal_otp(u,sid,100,'mpesa','QA only','0199000001',req,'9999');if x->>'code'<>'invalid_pin' then raise exception 'bad PIN passed';end if;
-  x:=public.wallet_issue_withdrawal_otp(u,sid,100,'mpesa','QA only','0199000001',req,'4826');if x->>'code'<>'issued' then raise exception 'issuance failed: %',x->>'code';end if;
+  x:=public.wallet_issue_withdrawal_otp(u,sid,100,'mpesa','QA only','0199000001',req,'9999',0);if x->>'code'<>'invalid_pin' then raise exception 'bad PIN passed';end if;
+  x:=public.wallet_issue_withdrawal_otp(u,sid,100,'mpesa','QA only','0199000001',req,'4826',0);if x->>'code'<>'issued' then raise exception 'issuance failed: %',x->>'code';end if;
   ch:=(x->>'challenge_id')::uuid;code:=x->>'otp';wrong_code:=case when code='000000' then '000001' else '000000' end;
-  x:=public.wallet_issue_withdrawal_otp(u,sid,101,'mpesa','QA only','0199000001',req,'4826');if x->>'code'<>'otp_rate_limited' then raise exception 'resend not limited';end if;
+  x:=public.wallet_issue_withdrawal_otp(u,sid,101,'mpesa','QA only','0199000001',req,'4826',0);if x->>'code'<>'otp_rate_limited' then raise exception 'resend not limited';end if;
   execute 'reset role';execute 'set local role authenticated';
   x:=public.confirm_wallet_withdrawal_otp(ch,code);if x->>'code'<>'otp_expired' then raise exception 'unsent code accepted';end if;
   execute 'reset role';execute 'set local role service_role';
@@ -45,24 +45,24 @@ begin
   if (select count(*) from public.wallet_withdrawal_requests where user_id=u and requested_amount_kes=100 and request_status='pending_call')<>1 or (select count(*) from public.wallet_ledger_entries where user_id=u and direction='debit')<>0 then raise exception 'wrong reservation or cash debit';end if;
   if (select code_hash from private.wallet_withdrawal_otp where user_id=u) is not null then raise exception 'consumed code not cleared';end if;
   update private.wallet_withdrawal_otp set issued_at=now()-interval '2 minutes' where user_id=u;
-  req:=gen_random_uuid();execute 'set local role service_role';x:=public.wallet_issue_withdrawal_otp(u,sid,101,'mpesa','QA only','0199000001',req,'4826');if x->>'code'<>'issued' then raise exception 'second issue failed %',x->>'code';end if;
+  req:=gen_random_uuid();execute 'set local role service_role';x:=public.wallet_issue_withdrawal_otp(u,sid,101,'mpesa','QA only','0199000001',req,'4826',0);if x->>'code'<>'issued' then raise exception 'second issue failed %',x->>'code';end if;
   ch:=(x->>'challenge_id')::uuid;code:=x->>'otp';wrong_code:=case when code='000000' then '000001' else '000000' end;
   perform public.wallet_mark_withdrawal_otp_sent(u,ch);
   execute 'reset role';execute 'set local role authenticated';
   for i in 1..5 loop x:=public.confirm_wallet_withdrawal_otp(ch,wrong_code);if (i<5 and x->>'code'<>'invalid_otp') or (i=5 and x->>'code'<>'otp_locked') then raise exception 'incorrect attempt lockout';end if;end loop;
   x:=public.confirm_wallet_withdrawal_otp(ch,code);if x->>'code'<>'otp_locked' then raise exception 'correct code bypassed lock';end if;
-  execute 'reset role';execute 'set local role service_role';x:=public.wallet_issue_withdrawal_otp(u,sid,101,'mpesa','QA only','0199000001',req,'4826');if x->>'code'<>'otp_locked' then raise exception 'resend bypassed lock';end if;
+  execute 'reset role';execute 'set local role service_role';x:=public.wallet_issue_withdrawal_otp(u,sid,101,'mpesa','QA only','0199000001',req,'4826',0);if x->>'code'<>'otp_locked' then raise exception 'resend bypassed lock';end if;
   execute 'reset role';update private.wallet_withdrawal_otp set locked_until=now()-interval '1 minute',issued_at=now()-interval '2 minutes' where user_id=u;
-  execute 'set local role service_role';x:=public.wallet_issue_withdrawal_otp(u,sid,101,'mpesa','QA only','0199000001',req,'4826');if x->>'code'<>'issued' then raise exception 'issue after lock expiry failed %',x->>'code';end if;
+  execute 'set local role service_role';x:=public.wallet_issue_withdrawal_otp(u,sid,101,'mpesa','QA only','0199000001',req,'4826',0);if x->>'code'<>'issued' then raise exception 'issue after lock expiry failed %',x->>'code';end if;
   ch:=(x->>'challenge_id')::uuid;code:=x->>'otp';perform public.wallet_mark_withdrawal_otp_sent(u,ch);
   execute 'reset role';update private.wallet_withdrawal_otp set expires_at=now()-interval '1 minute' where user_id=u;execute 'set local role authenticated';
   x:=public.confirm_wallet_withdrawal_otp(ch,code);if x->>'code'<>'otp_expired' then raise exception 'expired code accepted';end if;
-  execute 'reset role';update private.wallet_withdrawal_otp set issued_at=now()-interval '2 minutes' where user_id=u;execute 'set local role service_role';x:=public.wallet_issue_withdrawal_otp(u,sid,101,'mpesa','QA only','0199000001',req,'4826');if x->>'code'<>'issued' then raise exception 'issue after expiry failed %',x->>'code';end if;
+  execute 'reset role';update private.wallet_withdrawal_otp set issued_at=now()-interval '2 minutes' where user_id=u;execute 'set local role service_role';x:=public.wallet_issue_withdrawal_otp(u,sid,101,'mpesa','QA only','0199000001',req,'4826',0);if x->>'code'<>'issued' then raise exception 'issue after expiry failed %',x->>'code';end if;
   ch:=(x->>'challenge_id')::uuid;code:=x->>'otp';perform public.wallet_mark_withdrawal_otp_sent(u,ch);
   execute 'reset role';execute 'set local role authenticated';x:=public.set_wallet_withdrawal_pin('7381','4826');if x->>'success'<>'true' then raise exception 'PIN change failed';end if;
   x:=public.confirm_wallet_withdrawal_otp(ch,code);if x->>'code'<>'otp_expired' then raise exception 'changed PIN did not invalidate';end if;
   execute 'reset role';update auth.users set phone_confirmed_at=now() where id=u;update private.wallet_withdrawal_otp set issued_at=now()-interval '2 minutes' where user_id=u;execute 'set local role service_role';
-  x:=public.wallet_issue_withdrawal_otp(u,sid,101,'mpesa','QA only','0199000001',req,'7381');if x->>'code'<>'verified_phone_required' then raise exception 'recent phone change not blocked';end if;
+  x:=public.wallet_issue_withdrawal_otp(u,sid,101,'mpesa','QA only','0199000001',req,'7381',0);if x->>'code'<>'verified_phone_required' then raise exception 'recent phone change not blocked';end if;
   execute 'reset role';
   raise exception using errcode='P1234',message='rollback synthetic OTP QA';
  exception when sqlstate 'P1234' then null;

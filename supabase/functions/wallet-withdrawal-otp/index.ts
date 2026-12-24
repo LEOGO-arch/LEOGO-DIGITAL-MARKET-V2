@@ -4,7 +4,7 @@ import { sendWithdrawalSms } from "./sms.mjs";
 
 const origins = new Set(["https://leogo.co.ke","https://www.leogo.co.ke"]);
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const failures = new Set(["authentication_required","invalid_amount","invalid_settlement_method","invalid_account_name","invalid_account_number","wallet_not_active","pin_not_set","invalid_pin","pin_locked","request_details_changed","verified_phone_required","otp_rate_limited","otp_locked","insufficient_withdrawable_balance"]);
+const failures = new Set(["authentication_required","invalid_amount","invalid_settlement_method","invalid_account_name","invalid_account_number","wallet_not_active","pin_not_set","invalid_pin","pin_locked","request_details_changed","verified_phone_required","otp_rate_limited","otp_locked","insufficient_withdrawable_balance","withdrawal_fee_quote_required","withdrawal_fee_changed","withdrawal_tariff_unavailable","withdrawal_amount_outside_bands"]);
 Deno.serve(async (req: Request) => {
   const origin=req.headers.get("origin") || "";
   const cors: Record<string,string> = {"Vary":"Origin","Cache-Control":"no-store","Content-Type":"application/json"};
@@ -36,19 +36,20 @@ Deno.serve(async (req: Request) => {
     if(!idPattern.test(String(input.request_id||"")) || typeof input.pin!=="string" || !/^[0-9]{4,6}$/.test(input.pin)
       || typeof input.amount!=="number" || !Number.isFinite(input.amount) || typeof input.method!=="string"
       || typeof input.account_name!=="string" || typeof input.account_number!=="string") return json({success:false,code:"invalid_amount"},400);
+    if(typeof input.expected_fee!=='number'||!Number.isFinite(input.expected_fee)||input.expected_fee<0)return json({success:false,code:'withdrawal_fee_quote_required'});
     const {data:issued,error}=await supabase.rpc("wallet_issue_withdrawal_otp",{
       p_user:auth.user.id,p_session:claims.session_id,p_amount:input.amount,p_method:input.method,p_name:input.account_name,
-      p_number:input.account_number,p_request:input.request_id,p_pin:input.pin
+      p_number:input.account_number,p_request:input.request_id,p_pin:input.pin,p_expected_fee:input.expected_fee
     });
     if(error || !issued) return json({success:false,code:"otp_delivery_unavailable"});
     if(!issued.success) return json({success:false,code:failures.has(issued.code)?issued.code:"otp_delivery_unavailable"});
     if(issued.code==="already_submitted") return json({success:true,code:"already_submitted",request_id:issued.request_id});
     if(!idPattern.test(String(issued.challenge_id)) || !/^\d{6}$/.test(String(issued.otp)) || !/^254[17]\d{8}$/.test(String(issued.phone))) return json({success:false,code:"otp_delivery_unavailable"});
-    const accepted=await sendWithdrawalSms({apiKey,partner,sender,phone:issued.phone,otp:issued.otp,amount:issued.amount,accountNumber:input.account_number});
+    const accepted=await sendWithdrawalSms({apiKey,partner,sender,phone:issued.phone,otp:issued.otp,amount:issued.amount,fee:issued.fee,accountNumber:input.account_number});
     if(!accepted) return json({success:false,code:"otp_delivery_unavailable"});
     const {data:marked,error:markError}=await supabase.rpc("wallet_mark_withdrawal_otp_sent",{p_user:auth.user.id,p_challenge:issued.challenge_id});
     if(markError || marked!==true) return json({success:false,code:"otp_delivery_unavailable"});
-    return json({success:true,code:"otp_sent",challenge_id:issued.challenge_id,phone_last4:String(issued.phone).slice(-4)});
+    return json({success:true,code:"otp_sent",challenge_id:issued.challenge_id,phone_last4:String(issued.phone).slice(-4),fee:issued.fee,total:issued.total});
   } catch {
     // Do not log payloads, PINs, OTPs, phone numbers, provider responses or authorization tokens.
     return json({success:false,code:"otp_delivery_unavailable"});

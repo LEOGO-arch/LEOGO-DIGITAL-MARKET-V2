@@ -19,5 +19,6 @@ const assert=require('node:assert/strict');
  assert.equal(await sendWithdrawalSms({...params,phone:'0700000001'},provider(200,{})),false);
  assert.equal(await sendWithdrawalSms({...params,apiKey:''},provider(200,{})),false);
  assert.equal(calls,4);
+ const tagged=await sendWithdrawalSms({...params,fee:13},async(_url,opts)=>{const payload=JSON.parse(opts.body);assert.match(payload.message,/Fee KSh 13.00, total debit KSh 118.00/);return {ok:true,json:async()=>({responses:[{'response-code':200}]})};});assert.equal(tagged,true);
  console.log('Withdrawal SMS provider contract: explicit acceptance, fail closed, masked payout and no implicit retry.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

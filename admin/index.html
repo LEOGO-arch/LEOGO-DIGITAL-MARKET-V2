@@ -1449,6 +1449,13 @@
             <div class="form-status" id="accommodationFinanceSettingsStatus"></div>
           </form>
           <form class="settings-form" id="walletFeesForm"><div class="form-section-head"><div><span>F</span><div><h3>Wallet, Statement &amp; Reward Rules</h3><p>Existing live Wallet settings—no duplicate fee system.</p></div></div><button type="submit">Save Fee Rules</button></div><div class="form-grid four"><label><span>Monthly maintenance fee (KSh)</span><input name="maintenance_fee_kes" type="number" min="0" step="0.01" required></label><label><span>Statement fee / 200 (KSh)</span><input name="statement_fee_per_200_kes" type="number" min="0" step="0.01" required></label><label><span>Reward minimum spend (KSh)</span><input name="reward_minimum_spend_kes" type="number" min="0" step="0.01" required></label><label><span>Reward rate (decimal)</span><input name="reward_rate" type="number" min="0" max="1" step="0.0001" required><small>0.001 = 0.1%</small></label></div><div class="form-status" id="walletFeesStatus"></div></form>
+          <form class="settings-form" id="walletWithdrawalChargesForm">
+            <div class="form-section-head"><div><span>💳</span><div><h3>Withdrawal Transaction Charges</h3><p>Set a fixed charge for each withdrawal amount band. No fee is deducted until approval.</p></div></div><button type="submit">Save Withdrawal Charges</button></div>
+            <label><input type="checkbox" name="enabled"> Enable configured withdrawal charges and transaction limits</label>
+            <p class="locked-front-note">Example only: KSh 100.00–1,000.00 → KSh 13.00. Both limits are inclusive; the next band starts at KSh 1,000.01. Uncovered amounts cannot be withdrawn when charges are enabled. Existing accepted requests keep their original fee.</p>
+            <div id="walletWithdrawalTariffRows"></div><button type="button" id="walletWithdrawalAddBand">+ Add Transaction Band</button> <button type="button" id="walletWithdrawalReloadTariff">Reload saved charges</button>
+            <div class="form-status" id="walletWithdrawalTariffStatus" role="status"></div>
+          </form>
           <div class="settings-link-grid"><button data-open-view="transport"><span>⌖</span><strong>Pickup Station Fees</strong><small>Edit the percentage on each station.</small></button><button data-open-view="premium"><span>18+</span><strong>Premium Rates</strong><small>Edit each active Premium plan.</small></button><button type="button" data-settings-card="orders"><span>▤</span><strong>Order Service Fees</strong><small>Open the live marketplace fee bands and COD limit used by Customer Checkout.</small></button></div>
         </div>
 
@@ -1986,7 +1993,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="../js/assisted-shopping-pdf.js?v=assisted-three-documents-20261016" defer></script>
   <script src="../js/seasonal-themes.js?v=3" defer></script>
-  <script src="admin.js?v=wallet-stabilization-20261224" defer></script>
+  <script src="admin.js?v=wallet-withdrawal-fees-20261224" defer></script>
 <script src="protected-startup.js?v=auth-init-20261223" defer></script>
   <script src="seasonal-schedules.js?v=1" defer></script>
   <script src="return-policy-editor.js?v=admin-policy-v1" defer></script>
