@@ -38,6 +38,7 @@ try{
     switch(name){
      case 'get_my_wallet_challenge_progress':return {data:{success:true,streak:1,challenges:[{id:'challenge',start_date:yesterday,end_date:today,period_days:7,daily_amount_kes:50,challenge_status:'active',covered:1,pending:1,days:[{challenge_date:yesterday,request_status:'confirmed'},{challenge_date:today,request_status:'pending'}]}]}};
      case 'get_wallet_security_status':return {data:{success:true,pin_is_set:true,pin_locked_until:null}};
+     case 'get_wallet_withdrawal_fee_quote':return {data:{success:true,amount:args.p_amount,fee:13,total:args.p_amount+13}};
      case 'confirm_wallet_withdrawal_otp':
       f.confirmCalls.push(args);
       if(args.p_code!=='567890')return {data:{success:false,code:'invalid_otp'}};
@@ -96,6 +97,7 @@ try{
  await page.locator('[data-wallet-tab="withdraw"]').click();
  await page.locator('#walletWithdrawalToggle').click();
  await page.locator('#walletWithdrawalAmount').fill('100');
+ await page.waitForFunction(()=>document.querySelector('#walletWithdrawalFeeQuote').textContent.includes('KSh 113'));
  await page.locator('#walletSettlementMethod').selectOption('mpesa');
  await page.locator('#walletSettlementName').fill('QA Customer');
  await page.locator('#walletSettlementNumber').fill('0700000001');
@@ -119,7 +121,7 @@ try{
  await page.waitForFunction(()=>document.querySelector('#walletWithdrawalStatus').textContent.includes('Withdrawal authorized and requested'));
  assert.equal(await page.locator('#walletWithdrawalOtpForm').isVisible(),false);
  const smsCalls=await page.evaluate(()=>window.fixture.smsCalls);
- assert.equal(smsCalls.length,2);assert.equal(smsCalls[1].name,'wallet-withdrawal-otp');assert.equal(smsCalls[1].body.amount,100);assert.equal(smsCalls[0].body.request_id,smsCalls[1].body.request_id);
+ assert.equal(smsCalls.length,2);assert.equal(smsCalls[1].name,'wallet-withdrawal-otp');assert.equal(smsCalls[1].body.amount,100);assert.equal(smsCalls[1].body.expected_fee,13);assert.equal(smsCalls[0].body.request_id,smsCalls[1].body.request_id);
  const confirmCalls=await page.evaluate(()=>window.fixture.confirmCalls);
  assert.equal(confirmCalls.length,2);assert.deepEqual(Object.keys(confirmCalls[1]).sort(),['p_challenge','p_code']);
  await page.locator('#walletPinToggle').click();await page.locator('#walletCurrentPin').fill('4826');

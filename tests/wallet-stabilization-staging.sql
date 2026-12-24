@@ -40,10 +40,17 @@ begin
   execute 'reset role';perform set_config('request.jwt.claim.sub',admin_id::text,true);execute 'set local role authenticated';
   begin perform public.admin_review_approval('wallet_deposit',dup,'approve',proof); raise exception 'duplicate evidence accepted'; exception when others then if sqlerrm not like '%already been used%' then raise; end if; end;
   perform public.admin_review_approval('wallet_deposit',d,'approve','Payment notification reference: '||ref3||E'\nVerified received amount (KSh): 50.00\nPayment recipient verified: yes');
+  q:=public.admin_get_wallet_withdrawal_tariff();
+  begin perform public.admin_save_wallet_withdrawal_tariff(true,'[{"min":100,"max":1000,"fee":13},{"min":1000,"max":2000,"fee":25}]', (q->>'revision')::uuid);raise exception 'overlap accepted';exception when others then if sqlerrm not like '%without gaps or overlaps%' then raise;end if;end;
+  q:=public.admin_save_wallet_withdrawal_tariff(true,'[{"min":100,"max":1000,"fee":13},{"min":1000.01,"max":2000,"fee":25}]',(q->>'revision')::uuid);
+
   execute 'reset role';perform set_config('request.jwt.claim.sub',u::text,true);execute 'set local role authenticated';
   data:=public.get_my_wallet_challenge_progress();
   if (data->'challenges'->0->>'covered')::int<>1 or (data->'challenges'->0->>'pending')::int<>0 or (data->>'streak')::int<>1 then raise exception 'confirmed challenge progress incorrect'; end if;
   data:=public.get_my_wallet_summary();if (data->>'cash_balance')::numeric<>550 then raise exception 'cash balance incorrect'; end if;
+  q:=public.get_wallet_withdrawal_fee_quote(100);if (q->>'fee')::numeric<>13 or (q->>'total')::numeric<>113 then raise exception 'fee quote incorrect';end if;
+  q:=public.get_wallet_withdrawal_fee_quote(1000.01);if (q->>'fee')::numeric<>25 then raise exception 'adjacent band incorrect';end if;
+  q:=public.get_wallet_withdrawal_fee_quote(99.99);if q->>'code'<>'withdrawal_amount_outside_bands' then raise exception 'uncovered amount accepted';end if;
   data:=public.set_wallet_withdrawal_pin('4826',null);if data->>'success'<>'true' then raise exception 'setup failed %',data->>'code';end if;
   for i in 1..5 loop
    data:=public.set_wallet_withdrawal_pin('7381','8752');
@@ -51,19 +58,27 @@ begin
    if i=5 and data->>'code'<>'pin_locked' then raise exception 'PIN change not locked';end if;
   end loop;
   execute 'reset role';execute 'set local role service_role';
-  data:=public.wallet_issue_withdrawal_otp(u,sid,400,'mpesa','QA','0700000001',req,'4826');
+  data:=public.wallet_issue_withdrawal_otp(u,sid,400,'mpesa','QA','0700000001',req,'4826',13);
   if data->>'code'<>'pin_locked' then raise exception 'withdrawal must share PIN lock';end if;
   execute 'reset role';update private.wallet_security_credentials set locked_until=now()-interval '1 minute' where user_id=u;execute 'set local role authenticated';
   data:=public.set_wallet_withdrawal_pin('7381','4826');if data->>'success'<>'true' then raise exception 'PIN change after lock failed %',data->>'code';end if;
   execute 'reset role';execute 'set local role service_role';
-  data:=public.wallet_issue_withdrawal_otp(u,sid,400,'mpesa','QA','0700000001',req,'7381');
+  data:=public.wallet_issue_withdrawal_otp(u,sid,400,'mpesa','QA','0700000001',req,'7381',0);
+  if data->>'code'<>'withdrawal_fee_changed' then raise exception 'stale fee consent accepted';end if;
+  data:=public.wallet_issue_withdrawal_otp(u,sid,550,'mpesa','QA','0700000001',req,'7381',13);
+  if data->>'code'<>'insufficient_withdrawable_balance' then raise exception 'payout plus fee not checked';end if;
+  data:=public.wallet_issue_withdrawal_otp(u,sid,400,'mpesa','QA','0700000001',req,'7381',13);
   if data->>'code'<>'issued' then raise exception 'withdrawal code issuance failed %',data->>'code';end if;
   challenge_id:=(data->>'challenge_id')::uuid;otp_code:=data->>'otp';
   perform public.wallet_mark_withdrawal_otp_sent(u,challenge_id);
-  execute 'reset role';execute 'set local role authenticated';
+  execute 'reset role';perform set_config('request.jwt.claim.sub',admin_id::text,true);execute 'set local role authenticated';
+  q:=public.admin_get_wallet_withdrawal_tariff();perform public.admin_save_wallet_withdrawal_tariff(true,'[{"min":100,"max":1000,"fee":20}]',(q->>'revision')::uuid);
+  execute 'reset role';perform set_config('request.jwt.claim.sub',u::text,true);execute 'set local role authenticated';
   data:=public.confirm_wallet_withdrawal_otp(challenge_id,otp_code);
   if data->>'success'<>'true' then raise exception 'withdrawal submission failed %',data->>'code';end if;
   wd:=(data->>'request_id')::uuid;
+  data:=public.get_my_wallet_summary();
+  if (data->>'reserved')::numeric<>413 or (data->>'withdrawable')::numeric<>137 then raise exception 'fee reservation incorrect';end if;
   data:=public.confirm_wallet_withdrawal_otp(challenge_id,otp_code);
   if data->>'code'<>'already_submitted' or (data->>'request_id')::uuid<>wd then raise exception 'withdrawal retry not idempotent';end if;
   execute 'reset role';
@@ -81,7 +96,7 @@ begin
   execute 'set local role authenticated';
 
   execute 'reset role';execute 'set local role service_role';
-  data:=public.wallet_issue_withdrawal_otp(u,sid,401,'mpesa','QA','0700000001',req,'7381');
+  data:=public.wallet_issue_withdrawal_otp(u,sid,401,'mpesa','QA','0700000001',req,'7381',13);
   if data->>'code'<>'request_details_changed' then raise exception 'changed withdrawal retry accepted';end if;
   execute 'reset role';execute 'set local role authenticated';
   q:=public.get_wallet_statement_quote(null,null);
@@ -144,9 +159,18 @@ begin
   if (data->>'record_count')::int<3 then raise exception 'wallet ledger admin report failed';end if;
   execute 'reset role';
   if (select count(*) from public.wallet_statement_downloads where user_id=u)<>1 then raise exception 'multiple statement charges';end if;
-  if (select count(*) from public.wallet_ledger_entries where withdrawal_request_id=wd)<>1 then raise exception 'multiple withdrawal debits';end if;
+  if (select count(*) from public.wallet_ledger_entries where withdrawal_request_id=wd)<>2 then raise exception 'expected exactly principal and fee debit';end if;
+  if not exists(select 1 from public.wallet_ledger_entries where withdrawal_request_id=wd and entry_type='withdrawal_fee' and amount_kes=13 and direction='debit') then raise exception 'fee snapshot not charged separately';end if;
+  if not exists(select 1 from public.wallet_ledger_entries where withdrawal_request_id=wd and entry_type='withdrawal' and amount_kes=400) then raise exception 'payout principal incorrectly changed';end if;
+  perform set_config('request.jwt.claim.sub',u::text,true);execute 'set local role authenticated';
+  q:=public.get_wallet_statement_quote(null,null);
+  data:=public.charge_wallet_statement_download_v2('pdf',true,gen_random_uuid(),null,null,u,(q->>'transaction_count')::int,(q->>'fee_amount_kes')::numeric);
+  if data->>'success'<>'true' then raise exception 'fee-inclusive statement download failed %',data->>'code';end if;
+  q:=public.get_wallet_statement_snapshot_page((data->>'download_id')::uuid,0,500);
+  if not exists(select 1 from jsonb_array_elements(q->'records') v where v->>'entry_type'='withdrawal_fee' and (v->>'amount_kes')::numeric=13) then raise exception 'withdrawal fee missing in statement';end if;
+  execute 'reset role';
   raise sqlstate 'ZX001' using message='All synthetic assertions passed; rollback now';
  exception when sqlstate 'ZX001' then null;
  end;
 end $test$;
-select 'PASS: authorization and verified payout SMS, no approval-stage false success, idempotency, verified recipient, outbox failure isolation, and wallet regression; synthetic changes rolled back' as result;
+select 'PASS: fee bands, exact quote, stale consent, amount plus fee, fee snapshot and ledger/statement, wallet regression; rolled back' as result;

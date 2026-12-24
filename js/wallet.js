@@ -77,6 +77,7 @@
   let loanApplications = [];
   let withdrawalRequests = [];
   let withdrawalOtp = null;
+  let withdrawalQuote=null, withdrawalQuoteVersion=0;
   let walletSettings = { maintenance_fee_kes: 100, reward_minimum_spend_kes: 500, reward_rate: 0.001, statement_fee_per_200_kes: 10 };
   let walletDepositDestination = null;
   let savingsChallengeDestination = null;
@@ -160,6 +161,10 @@
     invalid_pin: 'The withdrawal PIN is incorrect.',
     pin_locked: 'PIN changes and withdrawals are locked for 30 minutes after five incorrect attempts.',
     wallet_not_active: 'Your wallet account is not active. Please contact LEOGO customer care.',
+    withdrawal_fee_quote_required: 'Refresh LEOGO and review the withdrawal charge before authorizing.',
+    withdrawal_fee_changed: 'The withdrawal charge changed. Review the updated amount and fee before authorizing.',
+    withdrawal_tariff_unavailable: 'Withdrawal fee settings are unavailable. Contact customer care; no funds were reserved.',
+    withdrawal_amount_outside_bands: 'This amount is outside the configured withdrawal transaction limits. Enter an eligible amount.',
     otp_required: 'Refresh LEOGO to use secure SMS withdrawal authorization.',
     verified_phone_required: 'Verify your registered mobile number in My Profile and make sure it matches your contact number. Newly verified or changed numbers have a 24-hour security waiting period.',
     otp_rate_limited: 'Wait at least 60 seconds before requesting another code. A maximum of five codes can be sent per hour.',
@@ -302,7 +307,8 @@
       if (request.request_status === 'approved_processing') detail.textContent = `Approved and debited. Payout target: ${kenyaDateTime(request.scheduled_completion_at)}. Awaiting confirmed transfer; this is not a completed payout.`;
       if (request.request_status === 'completed') detail.textContent = `Actual payout confirmed ${kenyaDateTime(request.completed_at)}. Reference: ${request.settlement_reference||'Contact LEOGO for reference'}.`;
       if (request.request_status === 'rejected') detail.textContent = request.admin_notes || 'Request was not approved. Reserved funds are available again.';
-      copy.append(title, account, detail);
+      const feeLine=document.createElement('small');const fee=Number(request.withdrawal_fee_kes||0);feeLine.textContent='Transaction charge: '+money(fee)+' · Total wallet debit: '+money(Number(request.requested_amount_kes)+fee);
+      copy.append(title, account, feeLine, detail);
       const status = document.createElement('b');
       status.className = `is-${request.request_status.replaceAll('_', '-')}`;
       status.textContent = prettyStatus(request.request_status);
@@ -498,7 +504,8 @@
     [elements.savingForm,elements.challengeForm,elements.challengePaymentForm,elements.pinForm,elements.withdrawalForm].forEach(form=>form?.reset());
     if(elements.pinForm)elements.pinForm.hidden=true;
     if(elements.withdrawalForm)elements.withdrawalForm.hidden=true;
-    withdrawalOtp=null;
+    withdrawalOtp=null;withdrawalQuote=null;++withdrawalQuoteVersion;
+    const feeHost=document.getElementById('walletWithdrawalFeeQuote');if(feeHost)feeHost.textContent='Enter an amount to see its withdrawal charge and total wallet debit.';
     if(elements.withdrawalOtpForm){elements.withdrawalOtpForm.reset();elements.withdrawalOtpForm.hidden=true;}
     if(elements.withdrawalOtpSummary)elements.withdrawalOtpSummary.textContent='';
     setMessage(elements.withdrawalOtpStatus);
@@ -884,6 +891,7 @@
     try{localStorage.removeItem('leogo-wallet-withdrawal-v2:'+ownerId);}catch(_){}
     clearWithdrawalOtp();
     elements.withdrawalForm.reset();
+    withdrawalQuote=null;++withdrawalQuoteVersion;const feeHost=document.getElementById('walletWithdrawalFeeQuote');if(feeHost)feeHost.textContent='Enter an amount to see its withdrawal charge and total wallet debit.';
     delete elements.withdrawalForm.dataset.requestId;
     elements.withdrawalForm.hidden=false;
     setMessage(elements.withdrawalStatus,'Withdrawal authorized and requested. Check your SMS and wallet history for the request confirmation. Admin/Staff will verify your identity and payout details before approval; a separate SMS confirms verified payout.','success');
@@ -910,6 +918,26 @@
     if(!open)document.getElementById('walletWithdrawalAmount')?.focus();
   });
 
+  const refreshWithdrawalQuote=async()=>{
+    const host=document.getElementById('walletWithdrawalFeeQuote'),amount=Number(document.getElementById('walletWithdrawalAmount')?.value||0);
+    const ownerId=currentUser?.id,version=++withdrawalQuoteVersion;
+    withdrawalQuote=null;
+    const consent=document.getElementById('walletWithdrawalConsent');if(consent)consent.checked=false;
+    if(!host)return;
+    if(!ownerId||!Number.isFinite(amount)||amount<=0){host.textContent='Enter an amount to see its withdrawal charge and total wallet debit.';return;}
+    host.textContent='Calculating withdrawal transaction charge…';
+    try{
+      const {data,error}=await client.rpc('get_wallet_withdrawal_fee_quote',{p_amount:amount});
+      if(currentUser?.id!==ownerId||version!==withdrawalQuoteVersion||Number(document.getElementById('walletWithdrawalAmount')?.value)!==amount)return;
+      if(error||!data?.success){host.textContent=walletCodeMessage(data?.code||'withdrawal_tariff_unavailable');return;}
+      const fee=Number(data.fee),total=Number(data.total);
+      if(!Number.isFinite(fee)||fee<0||!Number.isFinite(total)||Math.abs(total-(amount+fee))>0.001){host.textContent=walletCodeMessage('withdrawal_tariff_unavailable');return;}
+      withdrawalQuote={ownerId,amount,fee,total};
+      host.textContent='Payout: '+money(amount)+' · Transaction charge: '+money(fee)+' · Total wallet debit: '+money(total);
+    }catch(_){if(version===withdrawalQuoteVersion&&currentUser?.id===ownerId)host.textContent=walletCodeMessage('withdrawal_tariff_unavailable');}
+  };
+  document.getElementById('walletWithdrawalAmount')?.addEventListener('input',refreshWithdrawalQuote);
+
   elements.withdrawalForm?.addEventListener('submit', (event) => {
     event.preventDefault();
     if (!currentUser || !walletReady || !elements.withdrawalForm.reportValidity()) return;
@@ -925,8 +953,10 @@
         setMessage(elements.withdrawalStatus, 'Confirm the payout details and independent callback requirement before continuing.', 'error');
         return;
       }
-      if (amount > calculateTotals().withdrawable) {
-        setMessage(elements.withdrawalStatus, 'The amount exceeds your verified available balance.', 'error');
+      if(!withdrawalQuote||withdrawalQuote.ownerId!==currentUser.id||withdrawalQuote.amount!==amount){await refreshWithdrawalQuote();setMessage(elements.withdrawalStatus,'Review the current withdrawal fee and tick the confirmation box before continuing.','error');return;}
+      const acceptedQuote=withdrawalQuote;
+      if (acceptedQuote.total > calculateTotals().withdrawable) {
+        setMessage(elements.withdrawalStatus, 'The payout amount plus transaction charge exceeds your verified available balance.', 'error');
         return;
       }
       const ownerId=currentUser.id;
@@ -938,7 +968,7 @@
       setMessage(elements.withdrawalStatus,'Verifying PIN and requesting an SMS code…');
       pinField.value='';
       try {
-        const {data,error}=await client.functions.invoke('wallet-withdrawal-otp',{body:{amount,method,account_name:accountName,account_number:accountNumber,request_id:requestId,pin}});
+        const {data,error}=await client.functions.invoke('wallet-withdrawal-otp',{body:{amount,method,account_name:accountName,account_number:accountNumber,request_id:requestId,pin,expected_fee:acceptedQuote.fee}});
         if(currentUser?.id!==ownerId)return;
         if(error){setMessage(elements.withdrawalStatus,walletCodeMessage('otp_delivery_unavailable'),'error');return;}
         if(!data?.success){
@@ -947,6 +977,7 @@
             delete elements.withdrawalForm.dataset.requestId;
             await loadWallet(currentUser);
           }else if(data?.code==='pin_locked')await loadWallet(currentUser);
+          else if(data?.code==='withdrawal_fee_changed'||data?.code==='withdrawal_fee_quote_required')await refreshWithdrawalQuote();
           setMessage(elements.withdrawalStatus,walletCodeMessage(data?.code),'error');return;
         }
         if(data.code==='already_submitted'){await withdrawalCompleted(ownerId);return;}
@@ -954,7 +985,7 @@
         withdrawalOtp={ownerId,challengeId:data.challenge_id};
         elements.withdrawalForm.hidden=true;
         elements.withdrawalOtpForm.hidden=false;
-        elements.withdrawalOtpSummary.textContent=money(amount)+' to '+method.toUpperCase()+' account ending '+accountNumber.slice(-4)+'. SMS sent to your verified mobile number ending '+data.phone_last4+'.';
+        elements.withdrawalOtpSummary.textContent=money(amount)+' to '+method.toUpperCase()+' account ending '+accountNumber.slice(-4)+'. Transaction charge '+money(acceptedQuote.fee)+'; total wallet debit '+money(acceptedQuote.total)+'. SMS sent to your verified mobile number ending '+data.phone_last4+'.';
         setMessage(elements.withdrawalOtpStatus,'Enter the six-digit code within five minutes.'); 
         document.getElementById('walletWithdrawalOtpCode')?.focus();
       }catch(_){if(currentUser?.id===ownerId)setMessage(elements.withdrawalStatus,walletCodeMessage('otp_delivery_unavailable'),'error');}
