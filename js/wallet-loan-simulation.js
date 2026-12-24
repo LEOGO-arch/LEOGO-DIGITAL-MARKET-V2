@@ -85,10 +85,12 @@
   }
   function addRecord(record) {
     const live=record.snapshot.simulation_only===false;
+    const cancelled=Boolean(record.cancelled_at), kind=record.snapshot.loan_type;
+    const canAct=operatingState ? operatingState.mode===(live?'live':'testing')&&(kind==='asset_secured'?operatingState.asset_open:operatingState.savings_open) : !live;
     const card = make('article');
     card.className = 'loan-v1-empty';
     const details = make('details');
-    details.append(make('summary', record.snapshot.loan_reference + ' · ' + (record.decision || 'Awaiting decision')));
+    details.append(make('summary', record.snapshot.loan_reference + ' · ' + (cancelled?'Withdrawn':record.decision || 'Awaiting decision')));
     const body = make('div');
     body.style.whiteSpace = 'pre-wrap';
     body.textContent = documentLines(record).join('\n');
@@ -98,14 +100,15 @@
     }
     details.append(body);
     card.append(details);
+    if(cancelled)card.append(make('p','Offer withdrawn: '+(record.cancel_reason||'Contact customer care.')));
     if (record.decision === 'accepted') card.append(action(live?'Download accepted agreement PDF':'Download test agreement PDF', () => download(record)));
-    if (admin && live && record.decision === 'accepted' && !record.started_at) {
+    if (admin && live && canAct && !cancelled && record.decision === 'accepted' && !record.started_at) {
       card.append(action('Disburse funded loan', async () => {
         if(!window.confirm('Confirm verified identity, accepted final agreement and reconciled partner funding. This credits real spendable funds to the customer Wallet.'))return;
         await rpc('admin_disburse_wallet_loan_live_offer',{p_offer_id:record.id,p_confirmed:true});await load();
       }));
     }
-    if (admin && !live && record.decision === 'accepted' && !record.started_at) {
+    if (admin && !live && canAct && record.decision === 'accepted' && !record.started_at) {
       card.append(action('Disburse test loan', async () => {
         if (!window.confirm('Credit the separate test ledger? No spendable funds or actual debt will be created.')) return;
         const started = await rpc('admin_start_wallet_loan_simulation', { p_offer_id: record.id });
@@ -113,8 +116,9 @@
         status.textContent = 'Test loan disbursed on ' + when(started) + '. No actual cash moved.';
       }));
     }
-    if (!admin && !record.decision && Date.parse(record.expires_at) > Date.now()) {
-      for (const decision of ['accepted', 'declined']) {
+    if(admin && live && !cancelled && !record.started_at)card.append(action('Withdraw undisbursed offer',async()=>{const reason=window.prompt('Customer-facing reason for withdrawing this undisbursed offer:');if(!reason||reason.trim().length<5)return;await rpc('admin_cancel_wallet_loan_live_offer',{p_offer_id:record.id,p_reason:reason.trim()});await load();}));
+    if (!admin && !cancelled && !record.decision && Date.parse(record.expires_at) > Date.now()) {
+      for (const decision of (canAct?['accepted','declined']:['declined'])) {
         card.append(action(decision === 'accepted' ? (live?'Accept loan offer':'Accept test offer') : 'Decline offer', async () => {
           details.open = true;
           if (!window.confirm(decision === 'accepted' ? (live?'Accept the final loan agreement, disclosed charges and repayment obligations?':'Accept this test offer? No funds or repayment obligation will be created.') : 'Decline this offer?')) return;
@@ -345,6 +349,7 @@
       }));
     }
     launchControls.append(buttons);
+    if(Array.isArray(data.funding_receipts)&&data.funding_receipts.length){const history=make('details');history.append(make('summary','Reconciled funding receipts'));for(const row of data.funding_receipts)history.append(make('p',row.agreement_reference+' · '+row.receipt_reference+' · Received '+money(row.amount_kes)+' · Allocated '+money(row.allocated_kes)));launchControls.append(history);}
   }
   const anchor = document.querySelector(admin ? '#adminLoanModule' : '#walletLoanPortfolio');
   if (!anchor) return;
