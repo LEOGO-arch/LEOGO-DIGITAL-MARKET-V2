@@ -33,6 +33,7 @@
     pinFormStatus: document.getElementById('walletPinFormStatus'),
     currentPinWrap: document.getElementById('walletCurrentPinWrap'),
     statementStatus: document.getElementById('walletStatementStatus'),
+    statementKind: document.getElementById('walletStatementKind'),
     statementRule: document.querySelector('.wallet-statement-rule'),
     statementHistory: document.getElementById('walletStatementHistory'),
     statementTransactionCount: document.getElementById('walletStatementTransactionCount'),
@@ -182,6 +183,7 @@
     consent_required: 'Tick the confirmation box before downloading your statement.',
     no_transactions: 'There are no confirmed wallet transactions available for a statement.',
     insufficient_statement_balance: 'Your available wallet balance is not enough to pay the statement download charge.',
+    invalid_statement_kind: 'Choose a wallet statement type.',
     invalid_statement_period: 'The statement start date must be before the end date.',
     statement_quote_changed: 'The statement price or transaction count changed. Review the new quote before authorizing.',
     request_details_changed: 'The previous request used different details. Review your history before making another request.',
@@ -252,6 +254,7 @@
       elements.eligibility.textContent = openLoan ? 'Under review' : (totals.totalSaved > 0 ? 'History building' : 'Not assessed');
     }
     const transactionCount = Number(statementQuote?.count || 0);
+    const visibleCount = Number(statementQuote?.visibleCount || 0);
     const statementFee = Number(statementQuote?.fee || 0);
     if(elements.statementRule)elements.statementRule.textContent=`${money(walletSettings.statement_fee_per_200_kes)} per group of up to 200 billable transactions. Loyalty points and Shopping Vouchers remain non-withdrawable; cash and reward movements are reported separately.`;
     if (elements.statementTransactionCount) {
@@ -259,12 +262,12 @@
     }
     if (elements.statementFee) elements.statementFee.textContent = money(statementFee);
     if (elements.statementConsentText) {
-      elements.statementConsentText.textContent = transactionCount
-        ? `I authorize LEOGO to deduct ${money(statementFee)} from my wallet before this statement is downloaded.`
-        : 'A statement download becomes available after your first confirmed wallet transaction.';
+      elements.statementConsentText.textContent = visibleCount
+        ? `I authorize LEOGO to deduct ${money(statementFee)} from my savings cash balance before this statement is downloaded (never from Shopping Vouchers).`
+        : 'No confirmed transactions of this type in the selected period.';
     }
-    const canDownload = Boolean(currentUser && walletReady && statementQuote && !statementBusy && transactionCount > 0 && elements.statementConsent?.checked);
-    if (elements.statementConsent) elements.statementConsent.disabled = !currentUser || !walletReady || !statementQuote || statementBusy || transactionCount === 0;
+    const canDownload = Boolean(currentUser && walletReady && statementQuote && !statementBusy && visibleCount > 0 && elements.statementConsent?.checked);
+    if (elements.statementConsent) elements.statementConsent.disabled = !currentUser || !walletReady || !statementQuote || statementBusy || visibleCount === 0;
     if (elements.downloadExcel) elements.downloadExcel.disabled = !canDownload;
     if (elements.downloadPdf) elements.downloadPdf.disabled = !canDownload;
   };
@@ -517,6 +520,7 @@
     if(elements.withdrawalOtpSummary)elements.withdrawalOtpSummary.textContent='';
     setMessage(elements.withdrawalOtpStatus);
     if(elements.withdrawalForm)delete elements.withdrawalForm.dataset.requestId;
+    if(elements.statementKind)elements.statementKind.value='general';
     if(elements.statementFrom)elements.statementFrom.value='';
     if(elements.statementTo)elements.statementTo.value='';
     const start=document.getElementById('walletChallengeStart');if(start)start.value=localDateKey();
@@ -529,14 +533,14 @@
     if(!statementHistory.length){const msg=document.createElement('p');msg.textContent=currentUser?'No saved statement requests yet.':'Sign in to view previous statements.';host.append(msg);return;}
     for(const record of statementHistory){
       const row=document.createElement('div');row.className='wallet-statement-preview-row';
-      const info=document.createElement('div');const title=document.createElement('strong');title.textContent=String(record.statement_format).toUpperCase()+' · '+(record.statement_from||'Account opening')+' to '+(record.statement_to||'Present');
+      const info=document.createElement('div');const title=document.createElement('strong');title.textContent=statementKindLabel(record.statement_kind)+' · '+String(record.statement_format).toUpperCase()+' · '+(record.statement_from||'Account opening')+' to '+(record.statement_to||'Present');
       const detail=document.createElement('small');detail.textContent=kenyaDateTime(record.requested_at)+' · Prior fee '+money(record.fee_amount_kes);
       info.append(title,detail);
       const action=document.createElement('button');action.type='button';action.textContent='Recover without new fee';
       action.addEventListener('click',async()=>{
         if(!currentUser||statementBusy)return;
         const ownerId=currentUser.id;
-        const context={ownerId,customer:currentUser.user_metadata?.full_name||currentUser.user_metadata?.name||currentUser.email||'LEOGO Customer',fromValue:record.statement_from||'',toValue:record.statement_to||''};
+        const context={ownerId,customer:currentUser.user_metadata?.full_name||currentUser.user_metadata?.name||currentUser.email||'LEOGO Customer',fromValue:record.statement_from||'',toValue:record.statement_to||'',kind:record.statement_kind||'general',feeAmount:Number(record.fee_amount_kes||0),issuedAt:record.requested_at};
         statementBusy=true;action.disabled=true;renderSummary();
         try{
           const rows=await fetchStatementSnapshot(record.id,ownerId);
@@ -613,7 +617,7 @@
       client.from('wallet_settings').select('maintenance_fee_kes,reward_minimum_spend_kes,reward_rate,statement_fee_per_200_kes').eq('id', 1).single(),
       client.rpc('get_wallet_security_status'),
       client.rpc('get_my_wallet_summary'),
-      client.from('wallet_statement_downloads').select('id,statement_format,statement_from,statement_to,requested_at,fee_amount_kes').eq('user_id',user.id).order('requested_at',{ascending:false}).limit(20)
+      client.from('wallet_statement_downloads').select('id,statement_format,statement_from,statement_to,requested_at,fee_amount_kes,statement_kind').eq('user_id',user.id).order('requested_at',{ascending:false}).limit(20)
       ]);
     } catch (error) {
       if (version === loadVersion && currentUser?.id === user.id) {
@@ -1047,7 +1051,8 @@
   };
 
   let statementQuoteVersion = 0;
-  const statementPeriod=()=>({fromValue:elements.statementFrom?.value||'',toValue:elements.statementTo?.value||''});
+  const statementKindLabel=kind=>({cash:'Savings & Withdrawal Statement',voucher:'Shopping Voucher & Loyalty Statement',general:'General Wallet Statement'}[kind]||'General Wallet Statement');
+  const statementPeriod=()=>({fromValue:elements.statementFrom?.value||'',toValue:elements.statementTo?.value||'',kind:elements.statementKind?.value||'general'});
   const refreshStatementQuote = async () => {
     if(!currentUser||!walletReady)return;
     const ownerId=currentUser.id;
@@ -1059,10 +1064,10 @@
     if(elements.statementTransactionCount)elements.statementTransactionCount.textContent='Calculating…';
     if(elements.statementFee)elements.statementFee.textContent='Calculating…';
     try{
-      const {data,error}=await client.rpc('get_wallet_statement_quote',{p_statement_from:period.fromValue||null,p_statement_to:period.toValue||null});
+      const {data,error}=await client.rpc('get_wallet_statement_quote_v3',{p_statement_from:period.fromValue||null,p_statement_to:period.toValue||null,p_statement_kind:period.kind});
       if(version!==statementQuoteVersion||currentUser?.id!==ownerId)return;
       if(error||!data?.success)throw error||new Error(walletCodeMessage(data?.code));
-      statementQuote={ownerId,...period,count:Number(data.transaction_count||0),fee:Number(data.fee_amount_kes||0)};
+      statementQuote={ownerId,...period,count:Number(data.transaction_count||0),visibleCount:Number(data.visible_transaction_count??data.transaction_count??0),fee:Number(data.fee_amount_kes||0)};
       setMessage(elements.statementStatus);
     }catch(error){
       if(version!==statementQuoteVersion||currentUser?.id!==ownerId)return;
@@ -1072,6 +1077,7 @@
   };
 
   const statementData = (statementEntries,period=null) => {
+    const kind=period?.kind||document.getElementById('walletStatementKind')?.value||'general';
     const fromValue=period?period.fromValue:document.getElementById('walletStatementFrom')?.value;
     const toValue=period?period.toValue:document.getElementById('walletStatementTo')?.value;
     const fromDate=fromValue?new Date(`${fromValue}T00:00:00+03:00`):null;
@@ -1085,6 +1091,7 @@
       const date=new Date(entry.created_at);
       const value=(entry.direction==='credit'?1:-1)*Number(entry.amount_kes||0);
       const reward=rewardLedgerTypes.has(entry.entry_type);
+      if((kind==='voucher'&&!reward)||(kind==='cash'&&reward))continue;
       if(fromDate&&date<fromDate){
         if(reward)rewards+=value;else cash+=value;
         openingCash=cash;openingRewards=rewards;
@@ -1102,7 +1109,7 @@
         running_rewards_balance:Math.round(rewards*100)/100
       });
     }
-    return {rows,openingCash,openingRewards,closingCash:cash,closingRewards:rewards,fromValue,toValue};
+    return {kind,rows,openingCash,openingRewards,closingCash:cash,closingRewards:rewards,fromValue,toValue,feeAmount:period?.feeAmount??null,issuedAt:period?.issuedAt||null};
   };
 
   const renderStatementPreview = () => {
@@ -1116,8 +1123,7 @@
     const rows=statement.rows.slice(-20).reverse();
     if(!rows.length){host.textContent='No entries in the recent preview for these dates. The quoted download covers the full selected period.';return;}
     const heading=document.createElement('p');
-    heading.textContent='Current verified savings cash: '+money(walletSummary.cash_balance??walletSummary.balance)+
-      ' · Current loyalty & Shopping Vouchers: '+Number(walletSummary.points||0).toFixed(2)+' points';
+    heading.textContent=(statement.kind!=='voucher'?'Current verified savings cash: '+money(walletSummary.cash_balance??walletSummary.balance):'')+(statement.kind==='general'?' · ':'')+(statement.kind!=='cash'?'Current loyalty & Shopping Vouchers: '+Number(walletSummary.points||0).toFixed(2)+' points':'');
     host.append(heading);
     for(const entry of rows){
       const row=document.createElement('div');
@@ -1167,21 +1173,18 @@
     const statement=statementData(statementEntries,context);
     if(!statement.rows.length)throw new Error('There are no confirmed wallet transactions in the selected period.');
     const customer=context.customer;
-    const cols=['Date','Type','Description / source','Reference','Cash credit (KSh)',
-      'Cash debit (KSh)','Rewards credit (points)','Rewards debit (points)',
-      'Cash balance (KSh)','Loyalty + voucher balance (points)'];
+    const cols=['Date','Type','Description / source','Reference',...(statement.kind!=='voucher'?['Cash credit (KSh)','Cash debit (KSh)']:[]),...(statement.kind!=='cash'?['Rewards credit (points)','Rewards debit (points)']:[]),...(statement.kind!=='voucher'?['Cash balance (KSh)']:[]),...(statement.kind!=='cash'?['Loyalty + voucher balance (points)']:[])];
     const number=n=>`<Cell><Data ss:Type="Number">${Number(n||0)}</Data></Cell>`;
     const str=v=>`<Cell><Data ss:Type="String">${xmlEscape(v)}</Data></Cell>`;
     const rows=statement.rows.map(e=>`<Row>${[
       str(kenyaDateTime(e.created_at)),str(prettyStatus(e.entry_type)),
       str(e.statement_label),str(e.external_reference||''),
-      number(e.cash_credit),number(e.cash_debit),number(e.rewards_credit),number(e.rewards_debit),
-      number(e.running_cash_balance),number(e.running_rewards_balance)
+      ...(statement.kind!=='voucher'?[number(e.cash_credit),number(e.cash_debit)]:[]),...(statement.kind!=='cash'?[number(e.rewards_credit),number(e.rewards_debit)]:[]),...(statement.kind!=='voucher'?[number(e.running_cash_balance)]:[]),...(statement.kind!=='cash'?[number(e.running_rewards_balance)]:[])
     ].join('')}</Row>`).join('');
-    const banner=v=>`<Row><Cell ss:MergeAcross="9"><Data ss:Type="String">${xmlEscape(v)}</Data></Cell></Row>`;
-    const workbook=`<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Styles><Style ss:ID="Header"><Font ss:Bold="1"/><Interior ss:Color="#D9E7F7" ss:Pattern="Solid"/></Style></Styles><Worksheet ss:Name="Wallet Statement"><Table>${banner('LEOGO DIGITAL MARKET — SAVINGS AND REWARDS STATEMENT')}${banner('Customer: '+customer)}${banner('Period: '+(statement.fromValue||'Account opening')+' to '+(statement.toValue||'Present'))}${banner('Opening cash: '+money(statement.openingCash)+' | Closing cash: '+money(statement.closingCash))}${banner('Opening loyalty + vouchers: '+statement.openingRewards.toFixed(2)+' points | Closing: '+statement.closingRewards.toFixed(2)+' points')}${banner('Loyalty points and vouchers share one non-withdrawable reward balance. 1 point = KSh 1 for eligible shopping.')}`+
+    const banner=v=>`<Row><Cell ss:MergeAcross="${cols.length-1}"><Data ss:Type="String">${xmlEscape(v)}</Data></Cell></Row>`;
+    const workbook=`<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Styles><Style ss:ID="Header"><Font ss:Bold="1"/><Interior ss:Color="#D9E7F7" ss:Pattern="Solid"/></Style></Styles><Worksheet ss:Name="Wallet Statement"><Table>${banner('LEOGO DIGITAL MARKET — '+statementKindLabel(statement.kind).toUpperCase())}${banner('Customer: '+customer)}${banner('Period: '+(statement.fromValue||'Account opening')+' to '+(statement.toValue||'Present'))}${statement.kind!=='voucher'?banner('Opening cash: '+money(statement.openingCash)+' | Closing cash: '+money(statement.closingCash)):''}${statement.kind!=='cash'?banner('Opening loyalty + vouchers: '+statement.openingRewards.toFixed(2)+' points | Closing: '+statement.closingRewards.toFixed(2)+' points')+banner('Loyalty points and vouchers share one non-withdrawable reward balance. 1 point = KSh 1 for eligible shopping.'):''}${statement.feeAmount!=null?banner('Statement fee: '+money(statement.feeAmount)+' charged to savings cash, not voucher points.'):''}`+
       `<Row ss:StyleID="Header">${cols.map(str).join('')}</Row>${rows}</Table></Worksheet></Workbook>`;
-    saveDownload(new Blob([workbook],{type:'application/vnd.ms-excel;charset=utf-8'}),`LEOGO-Wallet-Statement-${localDateKey()}.xls`);
+    saveDownload(new Blob([workbook],{type:'application/vnd.ms-excel;charset=utf-8'}),`LEOGO-${statement.kind}-Statement-${localDateKey()}.xls`);
   };
 
   const pdfEscape = (value) => String(value ?? '').replace(/[^\x20-\x7E]/g, '?').replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)');
@@ -1194,16 +1197,16 @@
     if(window.leogoWalletStatementPdf?.generate){
       const blob=await window.leogoWalletStatementPdf.generate({statement,customer,prettyStatus,kenyaDateTime,financialSnapshot});
       assertStatementOwner(context.ownerId);
-      saveDownload(blob,`LEOGO-Wallet-Statement-${localDateKey()}.pdf`);
+      saveDownload(blob,`LEOGO-${statement.kind}-Statement-${localDateKey()}.pdf`);
       return;
     }
     const lines=[
-      'LEOGO DIGITAL MARKET - SAVINGS & REWARDS STATEMENT',
+      'LEOGO DIGITAL MARKET - '+statementKindLabel(statement.kind).toUpperCase(),
       'Customer: '+customer,
       'Period: '+(statement.fromValue||'Account opening')+' to '+(statement.toValue||'Present'),
-      'Cash: '+money(statement.openingCash)+' opening; '+money(statement.closingCash)+' closing.',
-      'Loyalty + Shopping Voucher points: '+statement.openingRewards.toFixed(2)+
-        ' opening; '+statement.closingRewards.toFixed(2)+' closing.',
+      ...(statement.kind!=='voucher'?['Cash: '+money(statement.openingCash)+' opening; '+money(statement.closingCash)+' closing.']:[]),
+      ...(statement.kind!=='cash'?['Loyalty + Shopping Voucher points: '+statement.openingRewards.toFixed(2)+' opening; '+statement.closingRewards.toFixed(2)+' closing.']:[]),
+      ...(statement.feeAmount!=null?['Statement fee: '+money(statement.feeAmount)+' charged to savings cash.']:[]),
       'One non-withdrawable rewards balance. 1 point = KSh 1 for eligible shopping.',
       'Reward points NEVER increase withdrawable savings cash.',
       '',
@@ -1253,7 +1256,7 @@
     for(let i=1;i<objects.length;i++)pdf+=`${String(offsets[i]).padStart(10,'0')} 00000 n \n`;
     pdf+=`trailer\n<< /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
     assertStatementOwner(context.ownerId);
-    saveDownload(new Blob([pdf],{type:'application/pdf'}),`LEOGO-Wallet-Statement-${localDateKey()}.pdf`);
+    saveDownload(new Blob([pdf],{type:'application/pdf'}),`LEOGO-${statement.kind}-Statement-${localDateKey()}.pdf`);
   };
 
   const runStatementDownload = async (button, format) => {
@@ -1262,16 +1265,17 @@
     const quote=statementQuote;
     const ownerId=currentUser.id;
     const period=statementPeriod();
-    if(!quote||quote.ownerId!==ownerId||quote.fromValue!==period.fromValue||quote.toValue!==period.toValue){await refreshStatementQuote();return;}
+    if(!quote||quote.ownerId!==ownerId||quote.fromValue!==period.fromValue||quote.toValue!==period.toValue||quote.kind!==period.kind){await refreshStatementQuote();return;}
     const context={...period,ownerId,customer:currentUser.user_metadata?.full_name||currentUser.user_metadata?.name||currentUser.email||'LEOGO Customer'};
-    const retryKey='leogo-wallet-statement-v2:'+ownerId+':'+format+':'+period.fromValue+':'+period.toValue;
+    const retryKey='leogo-wallet-statement-v2:'+ownerId+':'+format+':'+period.fromValue+':'+period.toValue+(period.kind==='general'?'':':'+period.kind);
     let cachedId=null;try{cachedId=localStorage.getItem(retryKey);}catch(_){}
-    const signature=format+'|'+ownerId+'|'+period.fromValue+'|'+period.toValue;
+    const signature=format+'|'+ownerId+'|'+period.fromValue+'|'+period.toValue+'|'+period.kind;
     if(button.dataset.requestSignature!==signature)delete button.dataset.requestId;
     const requestId=cachedId||button.dataset.requestId||crypto.randomUUID();
     button.dataset.requestId=requestId;button.dataset.requestSignature=signature;
     try{localStorage.setItem(retryKey,requestId);}catch(_){}
     statementBusy=true;
+    if(elements.statementKind)elements.statementKind.disabled=true;
     if(elements.statementFrom)elements.statementFrom.disabled=true;
     if(elements.statementTo)elements.statementTo.disabled=true;
     renderSummary();
@@ -1280,10 +1284,10 @@
     try{
       setMessage(elements.statementStatus,'Confirming the authorized statement quote…');
       assertStatementOwner(ownerId);
-      const {data,error}=await client.rpc('charge_wallet_statement_download_v2',{
+      const {data,error}=await client.rpc('charge_wallet_statement_download_v3',{
         p_statement_format:format,p_consent_confirmed:true,p_client_request_id:requestId,
         p_statement_from:period.fromValue||null,p_statement_to:period.toValue||null,
-        p_expected_user_id:ownerId,p_expected_count:quote.count,p_expected_fee:quote.fee
+        p_expected_user_id:ownerId,p_expected_count:quote.count,p_expected_fee:quote.fee,p_statement_kind:period.kind,p_expected_visible_count:quote.visibleCount
       });
       assertStatementOwner(ownerId);
       if(error)throw error;
@@ -1295,18 +1299,9 @@
         throw new Error(walletCodeMessage(data?.code));
       }
       charged=true;
+      context.feeAmount=Number(data.fee_amount_kes||0);context.issuedAt=data.requested_at||null;
       const entries=await fetchStatementSnapshot(data.download_id,ownerId);
-      let financialSnapshot=null;
-      if(format==='pdf'){
-        try{
-          const [loansResult,pendingResult]=await Promise.all([client.rpc('get_my_wallet_loan_overview'),client.from('wallet_deposit_requests').select('requested_amount_kes').eq('user_id',ownerId).eq('request_status','pending')]);
-          assertStatementOwner(ownerId);
-          if(!loansResult.error&&!pendingResult.error)financialSnapshot={
-            loanBalance:(loansResult.data?.loans||[]).reduce((sum,loan)=>sum+Math.max(0,Number(loan.outstanding_kes||0)),0),
-            savingsWaitingApproval:(pendingResult.data||[]).reduce((sum,deposit)=>sum+Number(deposit.requested_amount_kes||0),0)
-          };
-        }catch(_){assertStatementOwner(ownerId);}
-      }
+      const financialSnapshot=null;
       assertStatementOwner(ownerId);
       if(format==='excel')downloadStatementExcel(entries,context);
       else await downloadStatementPdf(entries,financialSnapshot,context);
@@ -1319,9 +1314,10 @@
         setMessage(elements.statementStatus,format.toUpperCase()+' statement downloaded. '+(data.code==='already_charged'?'The previous charge was reused; no new deduction.':money(data.fee_amount_kes)+' was deducted.'),'success');
       }
     }catch(error){
-      if(currentUser?.id===ownerId)setMessage(elements.statementStatus,charged?'Statement charge recorded. Retry the same format and dates to recover it without another deduction. '+friendlyError(error):friendlyError(error),'error');
+      if(currentUser?.id===ownerId)setMessage(elements.statementStatus,charged?'Statement charge recorded. Retry the same statement type, format and dates to recover it without another deduction. '+friendlyError(error):friendlyError(error),'error');
     }finally{
       statementBusy=false;
+      if(elements.statementKind)elements.statementKind.disabled=false;
       if(elements.statementFrom)elements.statementFrom.disabled=false;
       if(elements.statementTo)elements.statementTo.disabled=false;
       button.textContent=originalText;renderSummary();
@@ -1333,6 +1329,7 @@
     renderSummary();
   });
 
+  elements.statementKind?.addEventListener('change',()=>{renderStatementPreview();refreshStatementQuote();});
   elements.statementFrom?.addEventListener('change',()=>{renderStatementPreview();refreshStatementQuote();});
   elements.statementTo?.addEventListener('change',()=>{renderStatementPreview();refreshStatementQuote();});
 
