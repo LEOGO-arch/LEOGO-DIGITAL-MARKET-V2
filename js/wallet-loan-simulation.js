@@ -86,7 +86,7 @@
   function addRecord(record) {
     const live=record.snapshot.simulation_only===false;
     const cancelled=Boolean(record.cancelled_at), kind=record.snapshot.loan_type;
-    const canAct=operatingState ? operatingState.mode===(live?'live':'testing')&&(kind==='asset_secured'?operatingState.asset_open:operatingState.savings_open) : !live;
+    const canAct=kind==='rent_advance' ? staging&&!live : operatingState ? operatingState.mode===(live?'live':'testing')&&(kind==='asset_secured'?operatingState.asset_open:operatingState.savings_open) : !live;
     const card = make('article');
     card.className = 'loan-v1-empty';
     const details = make('details');

@@ -116,15 +116,18 @@
   syncInstallmentMinimum();
 
   const loadOptions = async () => {
-    const [types, counties, subs] = await Promise.all([
+    const [types, counties, subs, available] = await Promise.all([
       client.from('rent_house_types').select('code,label').eq('is_active',true).order('sort_order'),
       client.from('kenya_counties').select('code,name').eq('is_active',true).order('name'),
-      client.from('kenya_subcounties').select('code,county_code,name').eq('is_active',true).order('name')
+      client.from('kenya_subcounties').select('code,county_code,name').eq('is_active',true).order('name'),
+      client.rpc('rent_available_counties')
     ]);
-    if (types.error || counties.error || subs.error) { status.textContent = 'Rent application options are temporarily unavailable.'; return; }
+    if (types.error || counties.error || subs.error || available.error) { status.textContent = 'Rent application options are temporarily unavailable.'; return; }
     document.getElementById('rentHouseType').innerHTML = '<option value="">Choose house type</option>' + (types.data || []).map(t => `<option value="${escapeHtml(t.code)}">${escapeHtml(t.label)}</option>`).join('');
-    county.innerHTML = '<option value="">Select county</option>' + (counties.data || []).map(c => `<option value="${escapeHtml(c.code)}">${escapeHtml(c.name)}</option>`).join('');
+    const enabled=new Set((available.data||[]).map(c=>c.code));
+    county.innerHTML = '<option value="">Select county</option>' + (counties.data || []).filter(c=>enabled.has(c.code)).map(c => `<option value="${escapeHtml(c.code)}">${escapeHtml(c.name)}</option>`).join('');
     subcounties = subs.data || [];
+    if(!enabled.size){status.textContent='New rent applications are currently unavailable. Please check again later.';form.querySelector('[type=submit]').disabled=true;}else{status.textContent='';form.querySelector('[type=submit]').disabled=false;}
   };
   county.addEventListener('change', () => {
     sub.innerHTML = '<option value="">Select sub-county</option>' + subcounties.filter(s => s.county_code === county.value).map(s => `<option value="${escapeHtml(s.code)}">${escapeHtml(s.name)}</option>`).join('');
@@ -166,14 +169,30 @@
     }, {enableHighAccuracy:true,timeout:15000,maximumAge:60000});
   });
   const currentUser = async () => (await client.auth.getUser()).data?.user;
-  const refresh = async () => {
+  let listEpoch=0;
+  const refresh = async () => {const epoch=++listEpoch;
     const list = document.getElementById('rentApplicationList');
     const user = await currentUser();
+    if(epoch!==listEpoch)return;
     if (!user) { list.textContent = 'Sign in to view your applications.'; return; }
-    const {data,error} = await client.from('rent_installment_applications').select('id,house_type,monthly_rent,payment_frequency,preferred_installment_cadence,preferred_minimum_installment,reminder_opt_in,county,estate,status,created_at').eq('customer_id',user.id).order('created_at',{ascending:false}).limit(30);
+    const {data,error} = await client.from('rent_installment_applications').select('id,house_type,monthly_rent,payment_frequency,preferred_installment_cadence,preferred_minimum_installment,reminder_opt_in,county,estate,status,portrait_path,created_at').eq('customer_id',user.id).order('created_at',{ascending:false}).limit(30);
+    if(epoch!==listEpoch||(await currentUser())?.id!==user.id||epoch!==listEpoch)return;
     if (error) { list.textContent = 'Could not load applications. Try again later.'; return; }
-    list.innerHTML = data?.length ? data.map(a => `<article class="rent-application-item"><strong>${escapeHtml(a.house_type)} • KSh ${Number(a.monthly_rent).toLocaleString('en-KE')}/month</strong><span>${escapeHtml(a.estate)} • ${escapeHtml(a.status.replaceAll('_',' '))}</span>${a.preferred_installment_cadence?`<small>Preferred: ${escapeHtml(a.preferred_installment_cadence)}, minimum KSh ${Number(a.preferred_minimum_installment).toLocaleString('en-KE')} • Reminders: ${a.reminder_opt_in?'requested':'not requested'}</small>`:''}<small>${new Date(a.created_at).toLocaleDateString('en-KE')}</small></article>`).join('') : '<p>No rent applications yet.</p>';
+    list.innerHTML = data?.length ? data.map(a => `<article class="rent-application-item"><strong>${escapeHtml(a.house_type)} • KSh ${Number(a.monthly_rent).toLocaleString('en-KE')}/month</strong><span>${escapeHtml(a.estate)} • ${escapeHtml(a.status.replaceAll('_',' '))}</span>${a.preferred_installment_cadence?`<small>Preferred: ${escapeHtml(a.preferred_installment_cadence)}, minimum KSh ${Number(a.preferred_minimum_installment).toLocaleString('en-KE')} • Reminders: ${a.reminder_opt_in?'requested':'not requested'}</small>`:''}<small>${new Date(a.created_at).toLocaleDateString('en-KE')}</small>${!a.portrait_path&&['submitted','needs_information'].includes(a.status)?`<form data-rent-photo-retry="${escapeHtml(a.id)}"><label>Complete your passport photograph<input name="portrait" type="file" accept="image/jpeg,image/png,image/webp" required></label><button>Upload photograph</button><small role="status"></small></form>`:''}</article>`).join('') : '<p>No rent applications yet.</p>';
   };
+  const attachPhoto=async(user,applicationId,photo)=>{
+    if(!(photo instanceof File)||!['image/jpeg','image/png','image/webp'].includes(photo.type)||photo.size>2*1024*1024||!photo.size)throw new Error('Select a JPG, PNG or WebP photograph of up to 2MB.');
+    const ext=photo.type==='image/png'?'png':photo.type==='image/webp'?'webp':'jpg',path=`${user.id}/${applicationId}.${ext}`;
+    const result=await client.storage.from('rent-applicant-private').upload(path,photo,{contentType:photo.type,upsert:false});
+    // If an earlier upload succeeded but attaching the path failed, the existing object may be reused.
+    if(result.error){const listed=await client.storage.from('rent-applicant-private').list(user.id,{search:applicationId+'.'+ext});if(listed.error||!listed.data?.some(x=>x.name===applicationId+'.'+ext))throw result.error;}
+    const {error}=await client.from('rent_installment_applications').update({portrait_path:path}).eq('id',applicationId);
+    if(error)throw error;
+  };
+  document.getElementById('rentApplicationList').addEventListener('submit',async e=>{
+    const retry=e.target.closest('[data-rent-photo-retry]');if(!retry)return;e.preventDefault();const message=retry.querySelector('[role=status]'),button=retry.querySelector('button');button.disabled=true;
+    try{const user=await currentUser();if(!user)throw new Error('Sign in first.');await attachPhoto(user,retry.dataset.rentPhotoRetry,new FormData(retry).get('portrait'));await refresh();}catch(err){message.textContent=err.message||'Upload failed. Try again.';button.disabled=false;}
+  });
   const goWallet = () => {
     document.querySelector('[data-open-customer-view="wallet"]')?.click();
     document.querySelector('[data-wallet-tab="rent"]')?.click();
@@ -211,18 +230,13 @@
       };
       const {data:application,error:insertError} = await client.from('rent_installment_applications').insert(record).select('id').single();
       if (insertError) throw insertError;
-      const ext = photo.type === 'image/png' ? 'png' : photo.type === 'image/webp' ? 'webp' : 'jpg';
-      const path = `${user.id}/${application.id}.${ext}`;
-      const {error:uploadError} = await client.storage.from('rent-applicant-private').upload(path,photo,{contentType:photo.type,upsert:false});
-      if (uploadError) { status.textContent = 'Application saved, but photo upload failed. Contact LEOGO support with application reference ' + application.id + '.'; return; }
-      const {error:photoError} = await client.from('rent_installment_applications').update({portrait_path:path}).eq('id',application.id);
-      if (photoError) { status.textContent = 'Application saved; photo verification requires support. Reference: ' + application.id; return; }
+      try{await attachPhoto(user,application.id,photo);}catch(error){form.reset();status.textContent='Application saved. Open My Rent Applications to retry your photograph. Do not submit another application.';await refresh();return;}
       form.reset(); county.dispatchEvent(new Event('change'));
       status.textContent = 'Application submitted for LEOGO Admin review. No payment is due until verified terms are issued.';
       refresh();
     } catch (error) { status.textContent = error.message || 'Submission failed. Please try again.'; }
     finally { button.disabled = false; }
   });
-  document.addEventListener('leogo:authchange',refresh);
+  document.addEventListener('leogo:authchange',()=>{document.getElementById('rentApplicationList').replaceChildren();form.reset();refresh();loadOptions();});
   loadOptions();
 })();

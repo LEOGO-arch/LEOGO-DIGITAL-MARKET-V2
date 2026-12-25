@@ -47,8 +47,9 @@ const events=()=>{const handlers=new Map();return {addEventListener(n,f){(handle
   let rentLoad,rentClear,rentAllowed=false,rentReads=0,rentResult={data:[],error:null};
   const rentNote={textContent:'',setAttribute(){}};
   const rentBox={textContent:'',before(){},addEventListener(){},replaceChildren(){this.textContent=''}};
-  const rentDoc={getElementById:id=>id==='adminRentPolePole'?{append(){}}:null,querySelector(){return null},createElement:tag=>tag==='p'?rentNote:rentBox};
-  const rentDb={from(){rentReads++;return {select(){return this},order(){return this},limit(){return Promise.resolve(rentResult)}}}};
+  const rentControls={innerHTML:'',addEventListener(){},replaceChildren(){this.innerHTML=''}};
+  const rentDoc={getElementById:id=>id==='adminRentPolePole'?{append(){}}:null,querySelector(){return null},createElement:tag=>tag==='p'?rentNote:tag==='section'?rentControls:rentBox};
+  const rentDb={rpc:async()=>({error:{message:'Super Admin access required'}}),from(){rentReads++;return {select(){return this},order(){return this},limit(){return Promise.resolve(rentResult)}}}};
   const rentGate={capture:()=>rentAllowed?{userId:'admin',epoch:1}:null,current:()=>rentAllowed,watch(_permissions,load,clear){rentLoad=load;rentClear=clear;clear()}};
   vm.runInNewContext(read('admin/rent-pole-pole-workflow.js'),{window:{leogoAdminDb:rentDb,leogoProtectedAdmin:rentGate},document:rentDoc,location:{hostname:'production'},console});
   assert.match(rentNote.textContent,/Waiting for verified Admin access/);
