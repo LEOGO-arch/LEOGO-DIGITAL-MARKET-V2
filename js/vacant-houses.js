@@ -649,7 +649,7 @@
     const button=$('vhSubmitButton');
     const form=ev.currentTarget;
     let uploaded=[];
-    let uploadedVideo=null;
+    let uploadedVideo=null,submissionStarted=false;
     try{
       const user=await requireUser();
       const fd=new FormData(form);
@@ -682,7 +682,7 @@
       }
       notify(submitStatus,'Submitting property to LEOGO Admin…');
       const payload={
-        submitter_role:String(fd.get('submitter_role')||'other'),tenant_authorized:fd.has('tenant_authorized'),
+        submission_id:draft,submitter_role:String(fd.get('submitter_role')||'other'),tenant_authorized:fd.has('tenant_authorized'),
         listing_purpose:String(fd.get('listing_purpose')||'rent'),
         title:String(fd.get('title')||'').trim(),house_type:String(fd.get('house_type')||''),
         monthly_rent_kes:Number(fd.get('monthly_rent_kes')||0),deposit_kes:Number(fd.get('deposit_kes')||0),
@@ -702,7 +702,10 @@
         photo_paths:uploaded,video_path:uploadedVideo
       };
       if((await getUser())?.id!==user.id)throw new Error('Account changed before submission. Please sign in and try again.');
-      const {data,error}=await client.rpc('customer_submit_vacant_house',{p_data:payload});
+      submissionStarted=true;
+      let result=await client.rpc('customer_submit_vacant_house',{p_data:payload});
+      if(result.error&&(!result.error.code||result.error.code==='PGRST000')&&(await getUser())?.id===user.id)result=await client.rpc('customer_submit_vacant_house',{p_data:payload});
+      const {data,error}=result;
       if(error)throw error;
       uploaded=[];
       uploadedVideo=null;
@@ -718,8 +721,10 @@
       syncListingPurposeFields();
       await loadMine();
     }catch(e){
-      if(uploaded.length)client.storage.from(BUCKET).remove(uploaded).catch(()=>{});
-      if(uploadedVideo)client.storage.from(VIDEO_BUCKET).remove([uploadedVideo]).catch(()=>{});
+      // A lost response may mean the listing already committed. Do not delete attached media after submission began.
+      if(!submissionStarted&&uploaded.length)client.storage.from(BUCKET).remove(uploaded).catch(()=>{});
+      if(!submissionStarted&&uploadedVideo)client.storage.from(VIDEO_BUCKET).remove([uploadedVideo]).catch(()=>{});
+      if(submissionStarted)await loadMine().catch(()=>{});
       notify(submitStatus,e.message||'Could not submit property.','error');
     }finally{button.disabled=false;}
   });

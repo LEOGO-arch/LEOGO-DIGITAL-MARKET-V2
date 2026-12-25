@@ -3,13 +3,14 @@
   'use strict';
   const db=window.leogoAdminDb;
   if(!db)return;
+  const gate=window.leogoProtectedAdmin,permissions=['approvals.read','approvals.manage','settings.manage','fees.manage'];
   const $=(s,r=document)=>r.querySelector(s);
   const esc=(v='')=>String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
   const money=v=>'KSh '+Number(v||0).toLocaleString('en-KE',{maximumFractionDigits:2});
   const label=v=>String(v||'').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());
   const photoUrl=path=>{try{return db.storage.from('vacant-house-public-media').getPublicUrl(path).data.publicUrl||'';}catch{return '';}};
   let state={settings:{},summary:{},listings:[],live_listings:[],viewing_requests:[],payment_accounts:[]};
-  let loading=false;
+  let loading=false,loadVersion=0;
 
   const host=document.createElement('section');
   host.className='admin-panel';
@@ -174,21 +175,22 @@
   const render=()=>{renderSummary();renderSettings();renderListings();renderLiveListings();renderRequests();};
 
   const load=async()=>{
-    if(loading)return;
-    loading=true;
+    const token=gate?.capture(permissions);if(!token||loading)return;
+    const version=++loadVersion;loading=true;
     setStatus('Loading property marketplace…');
     try{
       const [{data,error},{data:liveListings,error:liveError}]=await Promise.all([
         db.rpc('admin_get_vacant_house_dashboard'),
         db.rpc('admin_get_vacant_house_live_listings')
       ]);
+      if(version!==loadVersion||!gate.current(token,permissions))return;
       if(error)throw error;
       if(liveError)throw liveError;
       state={...state,...(data||{}),live_listings:Array.isArray(liveListings)?liveListings:[]};
       render();
       setStatus('Property marketplace synchronized.','success');
-    }catch(e){setStatus(e.message||'Property marketplace could not load.','error');}
-    finally{loading=false;}
+    }catch(e){if(version===loadVersion&&gate.current(token,permissions))setStatus(e.message||'Property marketplace could not load.','error');}
+    finally{if(version===loadVersion)loading=false;}
   };
 
   $('#vhAdminRefresh').addEventListener('click',load);
@@ -298,4 +300,5 @@
 
   document.querySelectorAll('.admin-nav [data-admin-view="vacant_houses"]').forEach(button=>button.addEventListener('click',()=>setTimeout(load,0)));
   window.leogoVacantHousesAdmin={activate:load};
+  gate?.watch(permissions,load,()=>{++loadVersion;loading=false;state={settings:{},summary:{},listings:[],live_listings:[],viewing_requests:[],payment_accounts:[]};render();setStatus('Waiting for verified Admin access…');});
 })();
