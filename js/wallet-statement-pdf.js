@@ -43,6 +43,8 @@
     const care=await window.leogoPublicContact?.forPrint()||{};
     const careText=[care.phone,care.email].filter(Boolean).join('  |  ')||'leogo.co.ke';
     const width=210,left=12,right=198,bottom=279;
+    const kind=statement.kind||'general';
+    const title=({general:'GENERAL WALLET STATEMENT',cash:'SAVINGS & WITHDRAWAL STATEMENT',voucher:'SHOPPING VOUCHER & LOYALTY STATEMENT'})[kind];
     const columns=[
       {name:['Date &','Time'],x:13,w:26},
       {name:['Transaction /','Detail'],x:39,w:42},
@@ -62,7 +64,7 @@
       pdf.setFillColor(...orange);pdf.rect(0,23,width,1.5,'F');
       if(logo)pdf.addImage(logo,'JPEG',12,2.5,18,18);
       put('LEOGO DIGITAL MARKET',34,10,12,[255,255,255],'bold');
-      put('SAVINGS & REWARDS STATEMENT',34,17,7.5,[255,208,172],'bold');
+      put(title,34,17,7.5,[255,208,172],'bold');
       put('CUSTOMER COPY',197,14,6.2,[255,255,255],'bold','right');
     };
     const footer=(page,total)=>{
@@ -82,14 +84,11 @@
     put('STATEMENT PERIOD',83,30,6,grey,'bold');
     put((statement.fromValue||'Account opening')+' to '+(statement.toValue||'Present'),83,36,7);
     put('ISSUED',198,30,6,grey,'bold','right');
-    put(kenyaDateTime(new Date()).split(',')[0],198,36,7,navy,'normal','right');
+    put(kenyaDateTime(statement.issuedAt?new Date(statement.issuedAt):new Date()).split(',')[0],198,36,7,navy,'normal','right');
     const summaries=[
-      ['OPENING SAVINGS',number(statement.openingCash)+' KSh'],
-      ['CLOSING SAVINGS',number(statement.closingCash)+' KSh'],
-      ['OPENING REWARDS',number(statement.openingRewards)+' pts'],
-      ['CLOSING REWARDS',number(statement.closingRewards)+' pts'],
-      ['CURRENT LOAN BALANCE',financialSnapshot?number(financialSnapshot.loanBalance)+' KSh':'Unavailable'],
-      ['CURRENT SAVINGS PENDING',financialSnapshot?number(financialSnapshot.savingsWaitingApproval)+' KSh':'Unavailable']
+      ...(kind!=='voucher'?[['OPENING SAVINGS CASH',number(statement.openingCash)+' KSh'],['CLOSING SAVINGS CASH',number(statement.closingCash)+' KSh']]:[]),
+      ...(kind!=='cash'?[['OPENING REWARDS',number(statement.openingRewards)+' pts'],['CLOSING REWARDS',number(statement.closingRewards)+' pts']]:[]),
+      ...(statement.feeAmount!=null?[['STATEMENT FEE (CASH)',number(statement.feeAmount)+' KSh']]:[])
     ];
     summaries.forEach(([label,value],index)=>{
       const x=left+(index%3)*63;
@@ -97,7 +96,7 @@
       pdf.setFillColor(...pale);pdf.roundedRect(x,y,60,13,1.5,1.5,'F');
       put(label,x+2.5,y+4.5,5.5,grey,'bold');put(value,x+2.5,y+10.5,8.2,index===1?orange:navy,'bold');
     });
-    put('Rewards: Loyalty Points and Shopping Vouchers. 1 point = KSh 1 for eligible shopping.',left,75,6.6,grey);
+    put(kind==='cash'?'All verified cash movements; includes savings, withdrawals, purchases and cash fees.':'Rewards: Loyalty Points and Shopping Vouchers. 1 point = KSh 1 for eligible shopping.',left,75,6.6,grey);
     put('TRANSACTION HISTORY',left,83,9,navy,'bold');
     put(statement.rows.length+' recorded entries',right,83,6.8,grey,'normal','right');
     let y=tableHeader(87);
