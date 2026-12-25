@@ -1210,7 +1210,7 @@
       'One non-withdrawable rewards balance. 1 point = KSh 1 for eligible shopping.',
       'Reward points NEVER increase withdrawable savings cash.',
       '',
-      'DATE        TYPE                CASH +/-   POINTS +/-   CASH BAL   POINTS BAL',
+      statement.kind==='voucher'?'DATE        TYPE                POINTS +/-  POINTS BAL':statement.kind==='cash'?'DATE        TYPE                CASH +/-    CASH BAL':'DATE        TYPE                CASH +/-   POINTS +/-   CASH BAL   POINTS BAL',
       '--------------------------------------------------------------------------'
     ];
     for(const entry of statement.rows){
@@ -1220,10 +1220,7 @@
       const cashDelta=entry.cash_credit-entry.cash_debit;
       const rewardsDelta=entry.rewards_credit-entry.rewards_debit;
       const delta=(v)=>v===0?'-':(v>0?'+':'')+Number(v).toFixed(2);
-      lines.push(date.padEnd(12)+type+' '+delta(cashDelta).padStart(10)+' '+
-        delta(rewardsDelta).padStart(12)+' '+
-        Number(entry.running_cash_balance).toFixed(2).padStart(10)+' '+
-        Number(entry.running_rewards_balance).toFixed(2).padStart(10));
+      lines.push(date.padEnd(12)+type+' '+(statement.kind==='voucher'?delta(rewardsDelta).padStart(12)+' '+Number(entry.running_rewards_balance).toFixed(2).padStart(10):statement.kind==='cash'?delta(cashDelta).padStart(10)+' '+Number(entry.running_cash_balance).toFixed(2).padStart(10):delta(cashDelta).padStart(10)+' '+delta(rewardsDelta).padStart(12)+' '+Number(entry.running_cash_balance).toFixed(2).padStart(10)+' '+Number(entry.running_rewards_balance).toFixed(2).padStart(10)));
       lines.push('  '+String(entry.statement_label||entry.description||'').slice(0,76));
       if(entry.external_reference)lines.push('  Ref: '+String(entry.external_reference).slice(0,65));
     }

@@ -20,7 +20,7 @@ try{
   const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   const dt=new Date(today+'T12:00:00+03:00');dt.setUTCDate(dt.getUTCDate()-1);const yesterday=dt.toISOString().slice(0,10);
   window.fixture={user:{id:'customer-a',email:'fixture@example.invalid'},year:today,charges:[],fee:10,failSnapshot:true,chargeCalls:0,smsCalls:[],confirmCalls:[]};
-  const rows=[{id:'l1',created_at:yesterday+'T10:00:00Z',entry_type:'normal_saving',direction:'credit',amount_kes:500,description:'Savings'},{id:'l2',created_at:today+'T01:00:00Z',entry_type:'challenge_saving',direction:'credit',amount_kes:50,description:'Challenge'}];
+  const rows=[{id:'l1',created_at:yesterday+'T10:00:00Z',entry_type:'normal_saving',direction:'credit',amount_kes:500,description:'Savings'},{id:'l2',created_at:today+'T01:00:00Z',entry_type:'challenge_saving',direction:'credit',amount_kes:50,description:'Challenge'},{id:'l3',created_at:today+'T02:00:00Z',entry_type:'shopping_reward',direction:'credit',amount_kes:22,description:'Fixture voucher',credit_source:'vacant_house_submission'}];
   const tables={
    wallet_accounts:{user_id:'customer-a',account_status:'active'},wallet_deposit_requests:[],wallet_ledger_entries:rows,
    wallet_loan_applications:[],wallet_withdrawal_requests:[],wallet_settings:{maintenance_fee_kes:100,statement_fee_per_200_kes:10},wallet_shopping_rewards:[]
@@ -50,8 +50,8 @@ try{
       return {data:{success:true,code:'submitted',request_id:'fixture-withdrawal'}};
      case 'submit_wallet_withdrawal':throw new Error('Legacy withdrawal bypass called');
      case 'get_my_wallet_summary':return {data:{success:true,balance:550,cash_balance:550,withdrawable:150,reserved:400,total_saved:550,points:22}};
-     case 'get_wallet_statement_quote':return {data:{success:true,transaction_count:2,fee_amount_kes:f.fee}};
-     case 'charge_wallet_statement_download_v2':
+     case 'get_wallet_statement_quote_v3':{const count=args.p_statement_kind==='voucher'?1:args.p_statement_kind==='cash'?2:3;return {data:{success:true,statement_kind:args.p_statement_kind,transaction_count:count,visible_transaction_count:count,fee_amount_kes:f.fee}};}
+     case 'charge_wallet_statement_download_v3':
       f.charges.push(args);f.chargeCalls++;
       if(f.chargeCalls===1){f.fee=20;return {data:{success:false,code:'statement_quote_changed'}};}
       return {data:{success:true,code:f.chargeCalls>2?'already_charged':'charged',download_id:'snapshot-a',fee_amount_kes:20}};
@@ -94,12 +94,12 @@ try{
  assert.match(await page.locator('#walletStatementFee').textContent(),/20/);
  await page.locator('#walletStatementConsent').check();
  await page.locator('#walletDownloadExcel').click();
- await page.waitForFunction(()=>document.querySelector('#walletStatementStatus').textContent.includes('Retry the same format and dates'));
+ await page.waitForFunction(()=>document.querySelector('#walletStatementStatus').textContent.includes('Retry the same statement type, format and dates'));
  assert.equal(await page.locator('#walletDownloadExcel').isEnabled(),true);
  const downloadPromise=page.waitForEvent('download');
  await page.locator('#walletDownloadExcel').click();
  const download=await downloadPromise;
- assert.match(download.suggestedFilename(),/LEOGO-Wallet-Statement.*\.xls/);
+ assert.match(download.suggestedFilename(),/LEOGO-general-Statement.*\.xls/);
  await page.waitForFunction(()=>document.querySelector('#walletStatementStatus').textContent.includes('no new deduction'));
  const calls=await page.evaluate(()=>window.fixture.charges);
  assert.equal(calls.length,3);
@@ -111,6 +111,27 @@ try{
  await recovery;
  await page.waitForFunction(()=>document.querySelector('#walletStatementStatus').textContent.includes('Previous statement recovered'));
  assert.equal(await page.evaluate(()=>window.fixture.charges.length),3);
+ await page.locator('#walletStatementKind').selectOption('voucher');
+ await page.waitForFunction(()=>document.querySelector('#walletStatementTransactionCount').textContent.includes('1 transaction')&&!document.querySelector('#walletStatementConsent').disabled);
+ assert.equal(await page.locator('#walletStatementConsent').isChecked(),false);
+ assert.doesNotMatch(await page.locator('#walletStatementPreview').textContent(),/Challenge|Verified savings cash movement/);
+ await page.locator('#walletStatementConsent').check();
+ const voucherEvent=page.waitForEvent('download');await page.locator('#walletDownloadExcel').click();
+ const voucherFile=await voucherEvent;assert.match(voucherFile.suggestedFilename(),/LEOGO-voucher-Statement/);
+ const voucherText=fs.readFileSync(await voucherFile.path(),'utf8');
+ assert.match(voucherText,/SHOPPING VOUCHER &amp; LOYALTY STATEMENT/);assert.doesNotMatch(voucherText,/Cash credit \(KSh\)|Challenge/);
+ await page.waitForFunction(()=>document.querySelector('#walletStatementStatus').textContent.includes('statement downloaded'));
+ assert.equal(await page.evaluate(()=>window.fixture.charges.at(-1).p_statement_kind),'voucher');
+ await page.locator('#walletStatementKind').selectOption('cash');
+ await page.waitForFunction(()=>document.querySelector('#walletStatementTransactionCount').textContent.includes('2 transactions')&&!document.querySelector('#walletStatementConsent').disabled);
+ assert.doesNotMatch(await page.locator('#walletStatementPreview').textContent(),/Fixture voucher|Non-withdrawable loyalty/);
+ await page.locator('#walletStatementConsent').check();
+ const cashEvent=page.waitForEvent('download');await page.locator('#walletDownloadPdf').click();
+ const cashFile=await cashEvent;assert.match(cashFile.suggestedFilename(),/LEOGO-cash-Statement/);
+ const cashText=fs.readFileSync(await cashFile.path(),'utf8');
+ assert.match(cashText,/SAVINGS & WITHDRAWAL STATEMENT/);assert.doesNotMatch(cashText,/Fixture voucher|POINTS BAL/);
+ await page.waitForFunction(()=>document.querySelector('#walletStatementStatus').textContent.includes('statement downloaded'));
+ assert.equal(await page.evaluate(()=>window.fixture.charges.at(-1).p_statement_kind),'cash');
  await page.locator('[data-wallet-tab="withdraw"]').click();
  await page.locator('#walletWithdrawalToggle').click();
  await page.locator('#walletWithdrawalAmount').fill('100');

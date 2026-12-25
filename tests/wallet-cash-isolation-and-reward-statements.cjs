@@ -82,4 +82,9 @@ const cashOnly=entries.reduce((sum,x)=>{
   return sum+(x.direction==='credit'?1:-1)*x.amount_kes;
 },0);
 assert.equal(cashOnly,result.closingCash);
-console.log('Wallet cash isolation, payout proof, and combined rewards statement checks passed.');
+const vouchers=statementData(entries,{kind:'voucher',fromValue:'2026-10-03',toValue:'2026-10-05'});
+assert.equal(vouchers.openingRewards,50);assert.equal(vouchers.closingRewards,50);assert.equal(vouchers.rows.length,2);assert.ok(vouchers.rows.every(e=>flags.has(e.entry_type)));
+const cash=statementData([...entries,{id:'7',created_at:'2026-10-06T12:00:00Z',entry_type:'withdrawal_fee',direction:'debit',amount_kes:13,description:'Withdrawal fee'}],{kind:'cash',fromValue:'2026-10-02',toValue:'2026-10-06'});
+assert.equal(cash.openingCash,500);assert.equal(cash.closingCash,377);assert.ok(cash.rows.some(e=>e.entry_type==='withdrawal_fee'&&e.cash_debit===13));assert.ok(cash.rows.every(e=>!flags.has(e.entry_type)));
+assert.equal(statementData(entries,{kind:'general',fromValue:'',toValue:''}).rows.length,6);
+console.log('Wallet cash isolation, payout proof and three statement types passed.');
