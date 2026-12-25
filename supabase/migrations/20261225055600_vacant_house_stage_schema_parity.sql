@@ -1,0 +1,1 @@
+alter table public.vacant_house_listings add column if not exists video_path text, add column if not exists deleted_at timestamptz, add column if not exists deleted_by uuid references auth.users(id) on delete set null;

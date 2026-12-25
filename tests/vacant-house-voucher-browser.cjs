@@ -1,0 +1,67 @@
+'use strict';
+const assert=require('node:assert/strict'),path=require('node:path');
+const {chromium}=require(process.env.LEOGO_PLAYWRIGHT_PATH||'playwright');
+const root=path.join(__dirname,'..');
+(async()=>{const browser=await chromium.launch({headless:true,args:['--no-sandbox']});try{
+ const page=await browser.newPage({viewport:{width:390,height:844}});
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.route('https://property-fixture.test/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><body><main><section id="accommodation"></section></main><div class="customer-view" data-customer-panel="dashboard"></div></body></html>'}));
+ await page.goto('https://property-fixture.test/');
+ await page.evaluate(()=>{
+  const f=window.fixture={user:{id:'tenant-fixture'},submissions:[],requests:[],uploads:[],rpcCalls:[]};
+  window.leogoPublicImages={optimize:async file=>file};
+  const rows={kenya_counties:[{code:'QA',name:'QA County'}],kenya_subcounties:[{code:'SUB',county_code:'QA',name:'QA Subcounty'}]};
+  function from(table){let q={select(){return q},eq(){return q},order(){return q},maybeSingle:async()=>({data:{county_code:'QA',sub_county_code:'SUB',estate:'QA Estate'}}),then(resolve){return Promise.resolve({data:rows[table]||[]}).then(resolve)}};return q}
+  window.leogoAuth={client:{auth:{getUser:async()=>({data:{user:f.user}}),getSession:async()=>({data:{session:f.user?{user:f.user}:null}}),onAuthStateChange(fn){f.auth=fn}},from,storage:{from(bucket){return {getPublicUrl:()=>({data:{publicUrl:''}}),upload:async(name)=>{f.uploads.push({bucket,name});return{error:null}},remove:async()=>({error:null})}}},rpc:async(name,args)=>{
+   f.rpcCalls.push({name,args});
+   if(name==='public_get_vacant_house_settings')return {data:{is_enabled:true,voucher_enabled:true,submission_voucher_kes:50,viewing_access_fee_kes:300,max_photos:8}};
+   if(name==='public_list_property_marketplace')return {data:[]};
+   if(name==='customer_get_my_vacant_house_submissions')return {data:f.submissions};
+   if(name==='customer_get_my_vacant_house_viewing_requests')return {data:f.requests};
+   if(name==='customer_submit_vacant_house'){f.submissions=[{id:'listing',listing_reference:'VH-QA-001',title:args.p_data.title,listing_purpose:'rent',monthly_rent_kes:3000,approval_status:'approved',availability_status:'vacant',voucher_pending_kes:50,voucher_amount_kes:0}];return {data:{listing_reference:'VH-QA-001',voucher_on_paid_viewing_kes:50}};}
+   return {data:null};
+  }}};
+ });
+ await page.addScriptTag({path:path.join(root,'js/vacant-houses.js')});
+ await page.waitForFunction(()=>document.querySelector('#vhRewardBanner')?.textContent.includes('first paid viewing'));
+ await page.locator('#vhOpenSubmit').click();
+ await page.locator('select[name=listing_purpose]').selectOption('sale');
+ await page.locator('select[name=submitter_role]').selectOption('tenant');
+ assert.equal(await page.locator('#vhTenantPermission').isVisible(),true);
+ assert.equal(await page.locator('select[name=listing_purpose] option[value=sale]').evaluate(el=>el.disabled),true);
+ assert.equal(await page.locator('select[name=listing_purpose]').inputValue(),'rent');
+ await page.locator('input[name=title]').fill('Synthetic Rental');
+ await page.locator('input[name=monthly_rent_kes]').fill('3000');
+ await page.locator('input[name=deposit_kes]').fill('0');
+ await page.locator('#vhSubmitCounty').selectOption('QA');
+ await page.locator('#vhSubmitSubCounty').selectOption('SUB');
+ await page.locator('#vhAreaEstate').fill('QA Estate');
+ await page.locator('input[name=contact_name]').fill('QA Landlord');
+ await page.locator('input[name=contact_phone]').fill('0000000000');
+ await page.locator('input[name=exact_address]').fill('Synthetic address');
+ await page.locator('textarea[name=description]').fill('Synthetic property for QA only');
+ await page.locator('input[name=photos]').setInputFiles({name:'property.webp',mimeType:'image/webp',buffer:Buffer.from('QA synthetic file')});
+ await page.locator('input[name=tenant_authorized]').check();
+ await page.locator('input[name=contact_reveal_consent]').check();
+ await page.locator('#vhSubmitButton').click();
+ await page.waitForFunction(()=>window.fixture.rpcCalls.some(x=>x.name==='customer_submit_vacant_house'));
+ const payload=await page.evaluate(()=>window.fixture.rpcCalls.find(x=>x.name==='customer_submit_vacant_house').args.p_data);
+ assert.equal(payload.submitter_role,'tenant');assert.equal(payload.tenant_authorized,true);assert.equal(payload.photo_paths.length,1);assert.ok(payload.submission_id);
+ await page.waitForFunction(()=>document.querySelector('#vhSubmitStatus').textContent.includes('first verified paid viewing'));
+ assert.equal(await page.evaluate(()=>window.fixture.uploads[0].bucket),'vacant-house-public-media');
+ await page.waitForFunction(()=>document.querySelector('#vhMySubmissions').textContent.includes('pending first verified paid viewing'));
+ await page.evaluate(()=>{window.fixture.submissions[0].voucher_pending_kes=0;window.fixture.submissions[0].voucher_amount_kes=50;document.querySelector('#vhRefreshMine').click();});
+ await page.waitForFunction(()=>document.querySelector('#vhMySubmissions').textContent.includes('Shopping Voucher credited'));
+ assert.deepEqual(errors,[]);await page.close();
+ const admin=await browser.newPage();await admin.setContent('<html><body></body></html>');
+ await admin.evaluate(()=>{window.result=null;window.leogoAdminDb={rpc:async(name,args)=>{window.result={name,args};return{data:true}}};});
+ await admin.addScriptTag({path:path.join(root,'admin/payment-verification-proof.js')});
+ await admin.evaluate(()=>{void window.leogoAdminDb.rpc('admin_review_vacant_house_viewing_payment',{p_request_id:'synthetic',p_decision:'verify',p_notes:''});});
+ await admin.locator('input[name=reference]').fill('QAVIEW0001');
+ await admin.locator('input[name=receivedAmount]').fill('300');
+ await admin.locator('input[name=recipientVerified]').check();
+ await admin.getByRole('button',{name:'Record & continue'}).click();
+ await admin.waitForFunction(()=>window.result?.args.p_notes.includes('Verified received amount (KSh): 300.00'));
+ assert.match(await admin.evaluate(()=>window.result.args.p_notes),/Payment recipient verified: yes/);await admin.close();
+ console.log('Tenant property browser: tenant permission, upload, pending/credited voucher and exact payment evidence passed');
+}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
