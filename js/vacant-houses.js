@@ -524,7 +524,7 @@
         : '<option value="vacant" '+(l.availability_status==='vacant'?'selected':'')+'>Vacant</option><option value="occupied" '+(l.availability_status==='occupied'?'selected':'')+'>Occupied</option><option value="archived" '+(l.availability_status==='archived'?'selected':'')+'>Archive</option>';
       const price=forSale?money(l.sale_price_kes):money(l.monthly_rent_kes)+' / month';
       return '<article><div><span>'+esc(l.listing_reference)+' · '+(forSale?'FOR SALE':'FOR RENT')+'</span><strong>'+esc(l.title)+'</strong><small>'+esc(price)+' · '+esc(statusLabel(l.approval_status))+' · '+esc(forSale&&l.availability_status==='vacant'?'Available':statusLabel(l.availability_status))+'</small>'+
-        (Number(l.voucher_amount_kes)>0?'<b>🎁 '+esc(money(l.voucher_amount_kes))+' Shopping Voucher credited — available in Shopping Voucher balance</b>':Number(l.voucher_pending_kes)>0?'<b>🎁 '+esc(money(l.voucher_pending_kes))+' pending first verified paid viewing by another customer</b>':'')+
+        (Number(l.voucher_amount_kes)>0?'<b>🎁 '+esc(money(l.voucher_amount_kes))+' Shopping Voucher credited to your Shopping Voucher balance</b>':Number(l.voucher_pending_kes)>0?'<b>🎁 '+esc(money(l.voucher_pending_kes))+' pending first verified paid viewing by another customer</b>':'')+
         (l.admin_notes?'<em>Admin: '+esc(l.admin_notes)+'</em>':'')+'</div>'+
         (l.approval_status==='approved'?'<select data-vh-owner-status="'+esc(l.id)+'">'+statusOptions+'</select>':'')+
         '</article>';

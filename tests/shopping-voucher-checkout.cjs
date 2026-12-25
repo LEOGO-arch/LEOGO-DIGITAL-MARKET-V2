@@ -38,7 +38,8 @@ must(html.includes('Shopping Voucher Balance'),'Customer Wallet Shopping Voucher
 must(html.includes('Use my LEOGO Shopping Voucher'),'Checkout voucher toggle missing.');
 must(html.includes('Voucher applied'),'Checkout voucher applied label missing.');
 must(html.includes('checkout total must be greater than your available voucher balance'),'Checkout rule explanation missing.');
-must(property.includes('Approved customer property submission can earn LEOGO Shopping Voucher.'),'Simple property voucher message missing.');
+must(property.includes('Earn a Shopping Voucher after another customer pays for viewing of your approved property.'),'Paid-viewing property voucher message missing.');
+must(property.includes('pending first verified paid viewing by another customer')&&property.includes('voucher_on_paid_viewing_kes'),'Property voucher pending and earned states missing.');
 must(!property.includes('id="vhPublicFee">Loading…'),'Property header must not show a permanent fee Loading state.');
 must(!/\$\('#vh(?:Rent|Deposit|AvailableFrom|SalePrice|PropertySize|Ownership)Field'\)/.test(property),'Property field selector regression returned.');
 must(property.includes('Promise.allSettled'),'Property settings failure must not block public listing load.');
