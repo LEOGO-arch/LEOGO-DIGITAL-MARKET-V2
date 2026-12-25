@@ -169,11 +169,14 @@
     }, {enableHighAccuracy:true,timeout:15000,maximumAge:60000});
   });
   const currentUser = async () => (await client.auth.getUser()).data?.user;
-  const refresh = async () => {
+  let listEpoch=0;
+  const refresh = async () => {const epoch=++listEpoch;
     const list = document.getElementById('rentApplicationList');
     const user = await currentUser();
+    if(epoch!==listEpoch)return;
     if (!user) { list.textContent = 'Sign in to view your applications.'; return; }
     const {data,error} = await client.from('rent_installment_applications').select('id,house_type,monthly_rent,payment_frequency,preferred_installment_cadence,preferred_minimum_installment,reminder_opt_in,county,estate,status,portrait_path,created_at').eq('customer_id',user.id).order('created_at',{ascending:false}).limit(30);
+    if(epoch!==listEpoch||(await currentUser())?.id!==user.id||epoch!==listEpoch)return;
     if (error) { list.textContent = 'Could not load applications. Try again later.'; return; }
     list.innerHTML = data?.length ? data.map(a => `<article class="rent-application-item"><strong>${escapeHtml(a.house_type)} • KSh ${Number(a.monthly_rent).toLocaleString('en-KE')}/month</strong><span>${escapeHtml(a.estate)} • ${escapeHtml(a.status.replaceAll('_',' '))}</span>${a.preferred_installment_cadence?`<small>Preferred: ${escapeHtml(a.preferred_installment_cadence)}, minimum KSh ${Number(a.preferred_minimum_installment).toLocaleString('en-KE')} • Reminders: ${a.reminder_opt_in?'requested':'not requested'}</small>`:''}<small>${new Date(a.created_at).toLocaleDateString('en-KE')}</small>${!a.portrait_path&&['submitted','needs_information'].includes(a.status)?`<form data-rent-photo-retry="${escapeHtml(a.id)}"><label>Complete your passport photograph<input name="portrait" type="file" accept="image/jpeg,image/png,image/webp" required></label><button>Upload photograph</button><small role="status"></small></form>`:''}</article>`).join('') : '<p>No rent applications yet.</p>';
   };

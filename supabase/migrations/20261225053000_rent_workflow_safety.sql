@@ -227,7 +227,8 @@ begin
    if a.landlord_verified_at is null or a.verified_account_snapshot is null then raise exception 'Landlord unverified'; end if;
    if exists(select 1 from public.rent_change_requests where application_id=a.id and status='pending') then raise exception 'Pending change blocks settlement'; end if;
    v_amount=(p_payload->>'amount')::numeric;v_ref=private.rent_normalize_reference(p_payload->>'external_reference');
-   if v_amount is null or v_amount<=0 or v_amount<>round(v_amount,2) or v_ref !~ '^[A-Z0-9-]{5,120}
+   if v_amount is null or v_amount<=0 or v_amount<>round(v_amount,2) or v_ref !~ '^[A-Z0-9-]{5,120}$' or (p_payload->>'settled_on')::date is null or (p_payload->>'settled_on')::date>current_date or trim(coalesce(p_payload->>'confirmed_destination','')) is distinct from a.verified_account_snapshot or (p_payload->>'confirmed_external')::boolean is distinct from true then raise exception 'Confirm exact completed payout reference, date, amount and verified landlord destination'; end if;
+   perform private.rent_reference_available(v_ref);
    select coalesce(sum(amount),0) into v_paid from public.rent_payment_claims where application_id=a.id and status='verified';
    select coalesce(sum(amount),0) into v_settled from public.rent_landlord_settlements where application_id=a.id;
    if v_amount>v_paid-v_settled then raise exception 'Insufficient externally verified, unsettled receipts'; end if;
@@ -238,19 +239,7 @@ begin
  else raise exception 'Invalid action or status transition'; end if;
  perform private.write_admin_audit('rent.'||p_action,'rent_installment_application',a.id::text,null,null,jsonb_build_object('previous_status',a.status,'claim_id',p_payload->>'claim_id','request_id',p_payload->>'request_id'));
  return jsonb_build_object('application_id',a.id,'action',p_action,'ok',true);
-end; $function$
- or (p_payload->>'settled_on')::date is null or (p_payload->>'settled_on')::date>current_date or trim(coalesce(p_payload->>'confirmed_destination','')) is distinct from a.verified_account_snapshot or (p_payload->>'confirmed_external')::boolean is distinct from true then raise exception 'Confirm exact completed payout reference, date, amount and verified landlord destination'; end if;
-   perform private.rent_reference_available(v_ref);
-   select coalesce(sum(amount),0) into v_paid from public.rent_payment_claims where application_id=a.id and status='verified';
-   select coalesce(sum(amount),0) into v_settled from public.rent_landlord_settlements where application_id=a.id;
-   if v_amount>v_paid-v_settled then raise exception 'Insufficient externally verified, unsettled receipts'; end if;
-   insert into public.rent_landlord_settlements(application_id,amount,destination_snapshot,external_payout_reference,settled_on,recorded_by)
-    values(a.id,v_amount,a.verified_account_snapshot,v_ref,(p_payload->>'settled_on')::date,auth.uid());
- elsif p_action='suspend' and a.status in ('active','verified') then
-   update public.rent_installment_applications set status='suspended',updated_at=now() where id=a.id;
- else raise exception 'Invalid action or status transition'; end if;
- return jsonb_build_object('application_id',a.id,'action',p_action,'ok',true);
-end; $function$
+end; $function$;
 
 CREATE OR REPLACE FUNCTION private.check_rent_advance_simulation(p_application uuid, p_amount numeric, p_note text)
  RETURNS rent_installment_applications
@@ -295,7 +284,7 @@ begin
  end if;
  return a;
 end;
-$function$
+$function$;
 
 revoke execute on function private.rent_county_allowed(text,text),private.rent_collection_allowed(text,text),private.rent_destination(),private.require_rent_identity(uuid),private.rent_terms_snapshot(uuid),private.rent_new_application_guard(),private.rent_new_claim_guard(),private.rent_normalize_reference(text),private.rent_reference_available(text),private.rent_verify_receipt(public.rent_payment_claims,jsonb),private.guard_rent_reconciled_evidence() from public,anon,authenticated;
 revoke execute on function public.rent_available_counties(),public.admin_rent_operating_state(),public.admin_set_rent_county(text,boolean),public.admin_set_rent_collection(boolean,uuid,text),public.rent_customer_payment_destination(uuid) from public,anon,authenticated;
