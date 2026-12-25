@@ -29,11 +29,11 @@
       <div id="vhAdminLiveListingList" class="vh-admin-list"><div class="loading-card">Loading live property listings…</div></div>
     </section>
     <section class="content-card vh-admin-settings">
-      <div class="card-head"><div><span>ADMIN CONTROLS</span><h3>Property Market Rules</h3><p>The submission reward is credited as non-withdrawable LEOGO Shopping Voucher points only after Admin approves the property.</p></div></div>
+      <div class="card-head"><div><span>ADMIN CONTROLS</span><h3>Property Market Rules</h3><p>The submission reward is credited once as non-withdrawable Shopping Voucher points only after another customer pays for the approved property’s viewing and Admin verifies the actual payment.</p></div></div>
       <form id="vhAdminSettingsForm" class="vh-admin-settings-form">
         <label class="switch-label"><input id="vhAdminEnabled" type="checkbox"><span>Houses &amp; Property module enabled</span></label>
-        <label class="switch-label"><input id="vhAdminVoucherEnabled" type="checkbox"><span>Reward approved customer submissions</span></label>
-        <label><span>Submission Shopping Voucher (KSh)</span><input id="vhAdminVoucher" type="number" min="0" max="1000000" step="1" required></label>
+        <label class="switch-label"><input id="vhAdminVoucherEnabled" type="checkbox"><span>Reward the first verified paid viewing</span></label>
+        <label><span>Paid-viewing Shopping Voucher (KSh)</span><input id="vhAdminVoucher" type="number" min="0" max="1000000" step="1" required></label>
         <label><span>Viewing / exact-location access fee (KSh)</span><input id="vhAdminFee" type="number" min="0" max="1000000" step="1" required></label>
         <label><span>Viewing fee payment account</span><select id="vhAdminPaymentAccount"><option value="">Select active payment account</option></select></label>
         <button class="primary-button" type="submit">Save Property Settings</button>
@@ -107,7 +107,8 @@
         '<div class="vh-admin-copy"><div class="vh-admin-card-head"><div><span>'+esc(l.listing_reference)+' · '+(forSale?'FOR SALE':'FOR RENT')+'</span><h4>'+esc(l.title)+'</h4></div><b>'+esc(label(l.approval_status))+' · '+esc(availability)+'</b></div>'+
         '<div class="vh-admin-facts"><span><small>'+priceLabel+'</small>'+esc(money(price))+'</span><span><small>General area</small>'+esc(l.area_estate+', '+l.sub_county+', '+l.county)+'</span><span><small>Submitter</small>'+esc(l.submitter_name||'Customer')+' · '+esc(label(l.submitter_role))+'</span></div>'+
         '<details><summary>Property & private verification details</summary><div class="vh-admin-private">'+saleDetails+'<p><b>Contact:</b> '+esc(l.contact_name||'—')+' · '+esc(l.contact_phone||'—')+'</p><p><b>Exact address:</b> '+esc(l.exact_address||'—')+'</p><p><b>Landmark:</b> '+esc(l.landmark||'—')+'</p><p><b>Coordinates:</b> '+esc(l.latitude??'—')+', '+esc(l.longitude??'—')+'</p>'+(l.maps_link?'<p><a href="'+esc(l.maps_link)+'" target="_blank" rel="noopener">Open submitted map link ↗</a></p>':'')+'<p>'+esc(l.description||'')+'</p>'+(l.video_path?'<div class="vh-admin-video-container"><button type="button" data-vh-video="'+esc(l.id)+'">▶ Preview submitted video</button></div>':'')+'</div></details>'+
-        (Number(l.voucher_amount_kes)>0?'<div class="vh-admin-voucher">🎁 '+esc(money(l.voucher_amount_kes))+' Shopping Voucher credited</div>':'')+
+        (l.submitter_role==='tenant'?'<p>Tenant permission declaration: '+(l.tenant_authorized_at?'Recorded — verify with landlord':'Not recorded')+'</p>':'')+
+        (Number(l.voucher_amount_kes)>0?'<div class="vh-admin-voucher">🎁 '+esc(money(l.voucher_amount_kes))+' Shopping Voucher credited</div>':Number(l.voucher_pending_kes)>0?'<div class="vh-admin-voucher">🎁 '+esc(money(l.voucher_pending_kes))+' awaiting first verified paid viewing</div>':'')+
         '<div class="vh-admin-actions">'+
           (pending?'<button data-vh-review="'+esc(l.id)+'" data-action="approve" class="approve">Approve & Publish</button><button data-vh-review="'+esc(l.id)+'" data-action="under_review">Under Review</button><button data-vh-review="'+esc(l.id)+'" data-action="reject" class="reject">Reject</button>':'')+
           (l.approval_status==='approved'?statusButtons:'')+
@@ -161,7 +162,7 @@
       '<article class="vh-admin-request">'+
         '<div class="vh-admin-card-head"><div><span>'+esc(r.request_reference)+' · '+(r.listing_purpose==='sale'?'FOR SALE':'FOR RENT')+'</span><h4>'+esc(r.title)+'</h4></div><b>'+esc(label(r.payment_status))+'</b></div>'+
         '<p><strong>'+esc(r.customer_name||'Customer')+'</strong> · '+esc(r.customer_phone||'No saved phone')+'</p>'+
-        '<div class="vh-admin-payment-ref"><small>Expected fee</small><strong>'+esc(money(r.fee_amount_kes))+'</strong><small>Submitted reference</small><code>'+esc(r.payment_reference||'—')+'</code></div>'+
+        '<div class="vh-admin-payment-ref"><small>Expected fee</small><strong>'+esc(money(r.fee_amount_kes))+'</strong><small>Submitted reference</small><code>'+esc(r.normalized_payment_reference||r.payment_reference||'—')+'</code><small>Receiving account captured on submission</small><strong>'+esc(r.receiving_account_snapshot?[r.receiving_account_snapshot.display_name,r.receiving_account_snapshot.paybill_number,r.receiving_account_snapshot.till_number,r.receiving_account_snapshot.account_number].filter(Boolean).join(' · '):'Not captured — investigate before verification')+'</strong></div>'+
         (r.preferred_viewing_at?'<p>Preferred viewing: '+esc(new Date(r.preferred_viewing_at).toLocaleString('en-KE'))+'</p>':'')+
         (r.customer_message?'<p>Message: '+esc(r.customer_message)+'</p>':'')+
         (r.admin_notes?'<p>Admin note: '+esc(r.admin_notes)+'</p>':'')+
@@ -261,10 +262,11 @@
         const action=review.dataset.action;
         const notes=action==='reject'?window.prompt('Reason for rejection:',''):(action==='under_review'?window.prompt('Optional review note:',''):'');
         if(action==='reject' && !String(notes||'').trim())return;
+        if(action==='approve'&&!window.confirm('Confirm the property is genuinely available, the photos are correct and the owner/landlord has authorized the contact and location details?'))return;
         review.disabled=true;
         const {error}=await db.rpc('admin_review_vacant_house_listing',{p_listing_id:review.dataset.vhReview,p_decision:action,p_notes:String(notes||'').trim()||null});
         if(error)throw error;
-        setStatus(action==='approve'?'House approved and published. Any configured Shopping Voucher was credited once.':'House review updated.','success');
+        setStatus(action==='approve'?'House approved and published. Any eligible voucher awaits the first verified paid viewing.':'House review updated.','success');
         await load();
       }
       if(status){
@@ -276,7 +278,7 @@
         setStatus('House marked '+label(next)+'.','success');
         await load();
       }
-    }catch(e){setStatus(e.message||'Action failed.','error');}
+    }catch(e){setStatus(e.message||'Action failed.','error');if(review)review.disabled=false;if(status)status.disabled=false;}
   });
 
   $('#vhAdminRequestList').addEventListener('click',async ev=>{
@@ -287,11 +289,11 @@
     if(action==='reject'&&!String(notes||'').trim())return;
     try{
       button.disabled=true;
-      const {error}=await db.rpc('admin_review_vacant_house_viewing_payment',{p_request_id:button.dataset.vhPayment,p_decision:action,p_notes:String(notes||'').trim()||null});
+      const {data,error}=await db.rpc('admin_review_vacant_house_viewing_payment',{p_request_id:button.dataset.vhPayment,p_decision:action,p_notes:String(notes||'').trim()||null});
       if(error)throw error;
-      setStatus(action==='verify'?'Payment verified. Exact location and contact are now unlocked for this customer.':'Payment rejected. Customer can correct and resubmit.','success');
+      setStatus(action==='verify'?'Payment verified. Exact location and contact are now unlocked for this customer.'+(Number(data?.voucher_credited_kes)>0?' '+money(data.voucher_credited_kes)+' Shopping Voucher was credited to the property submitter.':''):'Payment rejected. Customer can correct and resubmit.','success');
       await load();
-    }catch(e){setStatus(e.message||'Payment review failed.','error');}
+    }catch(e){setStatus(e.message||'Payment review failed.','error');button.disabled=false;}
   });
 
   document.querySelectorAll('.admin-nav [data-admin-view="vacant_houses"]').forEach(button=>button.addEventListener('click',()=>setTimeout(load,0)));

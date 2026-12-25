@@ -41,7 +41,7 @@
       '<p style="margin:0;line-height:1.5;font-size:14px">Check the official receiving account notification. Enter the transaction reference <strong>or</strong> the transaction date/time as shown on the notification (Kenya time). This record will be kept with your verification.</p>' +
       '<label style="display:grid;gap:5px">Transaction reference (if available)<input name="reference" type="text" maxlength="41" placeholder="e.g. ABC1234567" autocomplete="off" style="width:100%;padding:10px;border:1px solid #aab4c5;border-radius:8px"></label>' +
       '<label style="display:grid;gap:5px">Transaction time — EAT (if reference unavailable)<input name="time" type="datetime-local" style="width:100%;padding:10px;border:1px solid #aab4c5;border-radius:8px"></label>' +
-      (strictEvidence?'<p style="margin:0;font-size:14px">For a savings deposit or loan repayment, confirm the exact official reference matches the customer submission, actual amount received, and recipient account. Do not rely on a forwarded message.</p><label style="display:grid;gap:5px">Verified amount received (KSh)<input name="receivedAmount" type="number" min="0.01" step="0.01" max="1000000" required></label><label><input name="recipientVerified" type="checkbox" required> I independently verified the receiving account and actual payment.</label>':'') +
+      (strictEvidence?'<p style="margin:0;font-size:14px">Confirm the exact official reference matches the customer submission, actual amount received, and recipient account. Do not rely on a forwarded message.</p><label style="display:grid;gap:5px">Verified amount received (KSh)<input name="receivedAmount" type="number" min="0.01" step="0.01" max="1000000" required></label><label><input name="recipientVerified" type="checkbox" required> I independently verified the receiving account and actual payment.</label>':'') +
       '<p role="alert" data-error style="margin:0;color:#b42318;font-size:13px" hidden></p>' +
       '<div style="display:flex;justify-content:flex-end;gap:10px"><button type="button" data-cancel style="padding:10px 14px">Cancel</button><button type="submit" style="padding:10px 16px;background:#123b79;color:white;border:0;border-radius:8px;font-weight:700">Record &amp; continue</button></div>';
     overlay.append(card);
@@ -88,7 +88,7 @@
   // Reusable by isolated Admin modules using their own authenticated client.
   window.leogoRequirePaymentNotification = (rpcName, args, originalRpc, options) => {
     if (!positive[rpcName]?.(args || {})) return originalRpc(rpcName,args,options);
-    const strictEvidence=rpcName==='review_wallet_deposit'||rpcName==='admin_review_wallet_loan_repayment'||(rpcName==='admin_review_approval'&&args?.p_kind==='wallet_deposit');
+    const strictEvidence=rpcName==='review_wallet_deposit'||rpcName==='admin_review_wallet_loan_repayment'||rpcName==='admin_review_vacant_house_viewing_payment'||(rpcName==='admin_review_approval'&&args?.p_kind==='wallet_deposit');
     const request = pendingForm.then(() => captureEvidence(strictEvidence));
     pendingForm = request.then(() => undefined, () => undefined);
     return request.then(evidence => {

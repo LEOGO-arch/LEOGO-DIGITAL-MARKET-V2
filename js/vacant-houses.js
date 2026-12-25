@@ -65,7 +65,7 @@
         <button id="vhOpenSubmit" type="button">＋ Submit Property</button>
       </div>
     </div>
-    <div class="vh-reward-banner" id="vhRewardBanner">Approved customer property submission can earn LEOGO Shopping Voucher.</div>
+    <div class="vh-reward-banner" id="vhRewardBanner">Earn a Shopping Voucher after another customer pays for viewing of your approved property.</div>
     <form class="vh-filters" id="vhFilters">
       <select id="vhPurpose"><option value="">Rent &amp; Sale</option><option value="rent">For Rent</option><option value="sale">For Sale</option></select>
       <input id="vhSearch" type="search" placeholder="Search estate, town or description">
@@ -145,7 +145,7 @@
       <header><div><span>LIST PROPERTY</span><h2>Submit Property for Admin Approval</h2><p>Choose For Rent or For Sale. Public visitors see the general area only; exact address, map pin and contact remain protected.</p></div><button data-vh-submit-close type="button">×</button></header>
       <form id="vhSubmitForm" class="vh-submit-form">
         <div class="vh-form-grid">
-          <label><span>Your relationship</span><select name="submitter_role" required><option value="owner">Owner / Landlord</option><option value="caretaker">Caretaker</option><option value="agent">Agent</option><option value="other">Other authorized person</option></select></label>
+          <label><span>Your relationship</span><select name="submitter_role" required><option value="tenant">Departing tenant</option><option value="owner" selected>Owner / Landlord</option><option value="caretaker">Caretaker</option><option value="agent">Agent</option><option value="other">Other authorized person</option></select></label>
           <label><span>Listing type</span><select name="listing_purpose" id="vhListingPurpose" required><option value="rent">For Rent</option><option value="sale">For Sale</option></select></label>
           <label><span>Property title</span><input name="title" maxlength="140" placeholder="e.g. 2 Bedroom House – Mjini" required></label>
           <label><span>Property type</span><select name="house_type" required><option value="single_room">Single Room</option><option value="bedsitter">Bedsitter</option><option value="one_bedroom">1 Bedroom</option><option value="two_bedroom">2 Bedroom</option><option value="three_bedroom">3 Bedroom</option><option value="four_plus_bedroom">4+ Bedroom</option><option value="maisonette">Maisonette</option><option value="bungalow">Bungalow</option><option value="apartment">Apartment</option><option value="commercial">Commercial</option><option value="land_plot">Land / Plot</option><option value="other">Other</option></select></label>
@@ -179,6 +179,7 @@
           <label><input name="parking_available" type="checkbox"> Parking available</label>
           <label><input name="gated_compound" type="checkbox"> Gated compound</label>
         </div>
+        <label id="vhTenantPermission" class="vh-consent" hidden><input name="tenant_authorized" type="checkbox"> I have the landlord’s permission to advertise this rental and share the landlord/authorized contact and property viewing information.</label>
         <label class="vh-consent"><input name="contact_reveal_consent" type="checkbox" required> I authorize LEOGO to reveal this exact location and contact details only to a signed-in customer whose viewing/access payment has been verified by LEOGO.</label>
         <div class="vh-private-note">🔒 Exact location and contact details are not returned by the public listing API. Property photos, optional video and the general area are public only after Admin approval.</div>
         <div id="vhSubmitStatus" class="vh-status" role="status" aria-live="polite"></div>
@@ -271,6 +272,8 @@
 
   const renderSettings=()=>{
     $('vhMaxPhotos').textContent=state.settings.max_photos||8;
+    const banner=$('vhRewardBanner');banner.hidden=!state.settings.voucher_enabled||Number(state.settings.submission_voucher_kes)<=0;
+    banner.textContent='Submit an eligible vacant property and earn a '+money(state.settings.submission_voucher_kes)+' Shopping Voucher when another customer’s first paid viewing is verified. No voucher is issued merely for approval.';
   };
 
   const loadSettings=async()=>{
@@ -400,8 +403,8 @@
   };
 
   const startAccess=async listing=>{
-    await requireUser();
-    await loadMine();
+    const viewer=await requireUser();
+    await loadMine();if(state.user?.id!==viewer.id||state.selected?.id!==listing.id)return;
     const unlocked=unlockedFor(listing.id);
     if(unlocked){
       $('vhAccessArea').innerHTML=showUnlocked(unlocked);
@@ -409,6 +412,7 @@
     }
     const {data,error}=await client.rpc('customer_get_vacant_house_access_quote',{p_listing_id:listing.id});
     if(error)throw error;
+    if((await getUser())?.id!==viewer.id||state.selected?.id!==listing.id)return;
     const fee=Number(data?.fee_amount_kes||0);
     const account=data?.payment_account||null;
     const existing=data?.existing_request||null;
@@ -427,7 +431,7 @@
       '<h4>Viewing & Exact Location Access</h4>'+
       '<p>This <strong>'+esc(money(fee))+'</strong> is a LEOGO viewing/access fee. It is not rent, a tenancy deposit, or a property purchase payment.</p>'+
       (fee>0?paymentDestination(account):'<div class="vh-payment-box"><strong>No viewing fee currently required</strong></div>')+
-      (fee>0?'<label><span>M-Pesa / payment reference</span><textarea name="payment_reference" minlength="6" maxlength="300" required placeholder="Paste the payment confirmation/reference"></textarea></label>':'')+
+      (fee>0?'<label><span>M-Pesa / payment reference</span><input name="payment_reference" minlength="6" maxlength="41" required placeholder="Enter the official transaction code"></label>':'')+
       '<label><span>Preferred viewing date & time <small>(optional)</small></span><input name="preferred_viewing_at" type="datetime-local"></label>'+
       '<label><span>Message to landlord/agent <small>(optional)</small></span><textarea name="message" maxlength="1000" rows="2"></textarea></label>'+
       '<label class="vh-consent"><input name="consent" type="checkbox" required> I understand this payment only unlocks verified viewing contact/location and does not rent, reserve or purchase the property.</label>'+
@@ -445,20 +449,22 @@
       notify(status,fee>0?'Submitting payment for Admin verification…':'Unlocking details…');
       const fd=new FormData(ev.currentTarget);
       const preferred=fd.get('preferred_viewing_at');
+      const button=ev.currentTarget.querySelector('button[type=submit]');button.disabled=true;
+      if((await getUser())?.id!==viewer.id){notify(status,'Account changed. Reopen viewing details.','error');return;}
       const {data:result,error:submitError}=await client.rpc('customer_submit_vacant_house_viewing_request',{
         p_listing_id:listing.id,
         p_payment_reference:fee>0?String(fd.get('payment_reference')||'').trim():'',
         p_preferred_viewing_at:preferred?new Date(String(preferred)).toISOString():null,
         p_message:String(fd.get('message')||'').trim()||null
       });
-      if(submitError){notify(status,submitError.message,'error');return;}
-      await loadMine();
+      if(submitError){notify(status,submitError.message,'error');button.disabled=false;return;}
+      await loadMine();if(state.user?.id!==viewer.id||state.selected?.id!==listing.id)return;
       const nowUnlocked=unlockedFor(listing.id);
       if(nowUnlocked){
         $('vhAccessArea').innerHTML=showUnlocked(nowUnlocked);
       }else{
         notify(status,'Payment/reference submitted. LEOGO Admin will verify it before exact location and contact are revealed.','success');
-        ev.currentTarget.querySelector('button[type="submit"]').disabled=true;
+        button.disabled=true;
       }
     });
   };
@@ -518,7 +524,7 @@
         : '<option value="vacant" '+(l.availability_status==='vacant'?'selected':'')+'>Vacant</option><option value="occupied" '+(l.availability_status==='occupied'?'selected':'')+'>Occupied</option><option value="archived" '+(l.availability_status==='archived'?'selected':'')+'>Archive</option>';
       const price=forSale?money(l.sale_price_kes):money(l.monthly_rent_kes)+' / month';
       return '<article><div><span>'+esc(l.listing_reference)+' · '+(forSale?'FOR SALE':'FOR RENT')+'</span><strong>'+esc(l.title)+'</strong><small>'+esc(price)+' · '+esc(statusLabel(l.approval_status))+' · '+esc(forSale&&l.availability_status==='vacant'?'Available':statusLabel(l.availability_status))+'</small>'+
-        (Number(l.voucher_amount_kes)>0?'<b>🎁 '+esc(money(l.voucher_amount_kes))+' Shopping Voucher credited</b>':'')+
+        (Number(l.voucher_amount_kes)>0?'<b>🎁 '+esc(money(l.voucher_amount_kes))+' Shopping Voucher credited — available in Shopping Voucher balance</b>':Number(l.voucher_pending_kes)>0?'<b>🎁 '+esc(money(l.voucher_pending_kes))+' pending first verified paid viewing by another customer</b>':'')+
         (l.admin_notes?'<em>Admin: '+esc(l.admin_notes)+'</em>':'')+'</div>'+
         (l.approval_status==='approved'?'<select data-vh-owner-status="'+esc(l.id)+'">'+statusOptions+'</select>':'')+
         '</article>';
@@ -575,6 +581,9 @@
   const syncListingPurposeFields=()=>{
     const form=$('vhSubmitForm');
     if(!form)return;
+    const isTenant=form.elements.submitter_role.value==='tenant';
+    const permission=$('vhTenantPermission');permission.hidden=!isTenant;form.elements.tenant_authorized.required=isTenant;if(!isTenant)form.elements.tenant_authorized.checked=false;
+    const saleOption=form.elements.listing_purpose.querySelector('option[value=sale]');saleOption.disabled=isTenant;if(isTenant)form.elements.listing_purpose.value='rent';
     const forSale=form.elements.listing_purpose.value==='sale';
     $('vhRentField').hidden=forSale;
     $('vhDepositField').hidden=forSale;
@@ -599,6 +608,7 @@
   };
 
   $('vhListingPurpose').addEventListener('change',syncListingPurposeFields);
+  $('vhSubmitForm').elements.submitter_role.addEventListener('change',syncListingPurposeFields);
   syncListingPurposeFields();
 
   $('vhOpenSubmit').addEventListener('click',async()=>{
@@ -672,7 +682,7 @@
       }
       notify(submitStatus,'Submitting property to LEOGO Admin…');
       const payload={
-        submitter_role:String(fd.get('submitter_role')||'other'),
+        submitter_role:String(fd.get('submitter_role')||'other'),tenant_authorized:fd.has('tenant_authorized'),
         listing_purpose:String(fd.get('listing_purpose')||'rent'),
         title:String(fd.get('title')||'').trim(),house_type:String(fd.get('house_type')||''),
         monthly_rent_kes:Number(fd.get('monthly_rent_kes')||0),deposit_kes:Number(fd.get('deposit_kes')||0),
@@ -691,12 +701,13 @@
         gated_compound:fd.has('gated_compound'),contact_reveal_consent:fd.has('contact_reveal_consent'),
         photo_paths:uploaded,video_path:uploadedVideo
       };
+      if((await getUser())?.id!==user.id)throw new Error('Account changed before submission. Please sign in and try again.');
       const {data,error}=await client.rpc('customer_submit_vacant_house',{p_data:payload});
       if(error)throw error;
       uploaded=[];
       uploadedVideo=null;
       notify(submitStatus,'Submitted successfully. Reference '+data.listing_reference+'. LEOGO Admin will review it before publication.'+
-        (Number(data.voucher_on_approval_kes)>0?' If approved, '+money(data.voucher_on_approval_kes)+' will be credited as a Shopping Voucher.':''),'success');
+        (Number(data.voucher_on_paid_viewing_kes)>0?' Once approved, '+money(data.voucher_on_paid_viewing_kes)+' is earned after another customer’s first verified paid viewing.':''),'success');
       form.reset();
       state.submissionLocationTouched=false;
       const suggestedCounty=state.suggestedLocation?.countyCode||'';
@@ -730,7 +741,8 @@
     await loadMine().catch(()=>{});
   };
 
-  client.auth.onAuthStateChange(()=>{
+  client.auth.onAuthStateChange((event,session)=>{
+    if(event==='SIGNED_OUT'||(state.user?.id&&session?.user?.id!==state.user.id)){close(modal);close(submitModal);$('vhModalBody').replaceChildren();$('vhSubmitForm').reset();state.selected=null;syncListingPurposeFields();}
     ++mineLoadVersion;
     state.user=null;
     state.mySubmissions=[];
