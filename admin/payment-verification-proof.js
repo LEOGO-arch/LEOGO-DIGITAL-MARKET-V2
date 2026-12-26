@@ -12,6 +12,7 @@
     admin_review_lipa_pole_pole_payment: a => a.p_approve === true,
     admin_review_group_order_payment: a => a.p_decision === 'verify',
     admin_verify_service_quotation_payment: a => a.p_approved === true,
+    admin_verify_service_labour_payment: a => a.p_approved === true,
     review_wallet_deposit: a => a.p_approve === true,
     admin_review_wallet_loan_repayment: a => a.p_decision === 'verify',
     admin_review_partner_billing_payment: a => a.p_decision === 'approve',
@@ -42,7 +43,7 @@
       '<p style="margin:0;line-height:1.5;font-size:14px">Check the official receiving account notification. Enter the transaction reference <strong>or</strong> the transaction date/time as shown on the notification (Kenya time). This record will be kept with your verification.</p>' +
       '<label style="display:grid;gap:5px">Transaction reference (if available)<input name="reference" type="text" maxlength="41" placeholder="e.g. ABC1234567" autocomplete="off" style="width:100%;padding:10px;border:1px solid #aab4c5;border-radius:8px"></label>' +
       '<label style="display:grid;gap:5px">Transaction time — EAT (if reference unavailable)<input name="time" type="datetime-local" style="width:100%;padding:10px;border:1px solid #aab4c5;border-radius:8px"></label>' +
-      (strictEvidence?'<p style="margin:0;font-size:14px">Confirm the exact official reference matches the customer submission, actual amount received, and recipient account. Do not rely on a forwarded message.</p><label style="display:grid;gap:5px">Verified amount received (KSh)<input name="receivedAmount" type="number" min="0.01" step="0.01" max="1000000" required></label><label><input name="recipientVerified" type="checkbox" required> I independently verified the receiving account and actual payment.</label>':'') +
+      (strictEvidence?'<p style="margin:0;font-size:14px">Confirm the exact official reference matches the customer submission, actual amount received, and recipient account. Do not rely on a forwarded message.</p><label style="display:grid;gap:5px">Verified amount received (KSh)<input name="receivedAmount" type="number" min="0.01" step="0.01" max="100000000" required></label><label><input name="recipientVerified" type="checkbox" required> I independently verified the receiving account and actual payment.</label>':'') +
       (details?'<p data-marketplace-expected style="margin:0;font-size:14px"></p>':'') +
       (details?.destination?.legacy?'<label><input name="legacyRecipientVerified" type="checkbox" required> I checked the original receiving account for this historical order, not just the current assignment.</label>':'') +
       '<p role="alert" data-error style="margin:0;color:#b42318;font-size:13px" hidden></p>' +
@@ -52,7 +53,7 @@
     if(details){
       const d=details.destination||{};
       const destination=[d.display_name,d.account_type==='mpesa_till'?'Till '+(d.till_number||''):d.account_type==='mpesa_paybill'?'Paybill '+(d.paybill_number||'')+' · account '+(d.account_number||''):[d.bank_name,d.account_number,d.account_name].filter(Boolean).join(' · ')].filter(Boolean).join(' · ');
-      card.querySelector('[data-marketplace-expected]').textContent='Expected official payment: KSh '+Number(details.amount_kes).toFixed(2)+' · '+destination+(details.requires_customer_match?(details.submitted_reference?' · Submitted code: '+details.submitted_reference:' · Customer must correct the missing or invalid payment code.'):' · Reconcile COD funds collected at handover.');
+      card.querySelector('[data-marketplace-expected]').textContent='Expected official payment: KSh '+Number(details.amount_kes).toFixed(2)+' · '+destination+(details.requires_customer_match?(details.submitted_reference?' · Submitted code: '+details.submitted_reference:' · Customer must correct the missing or invalid payment code.'):' · Independently reconcile the historical or collected funds.');
     }
     const reference = card.elements.reference;
     if(strictEvidence)reference.required=true;
@@ -102,7 +103,8 @@
     if (!positive[rpcName]?.(args || {})) return originalRpc(rpcName,args,options);
     const marketplaceKind=rpcName==='admin_verify_marketplace_order_payment'?'marketplace_order':rpcName==='admin_review_cod_delivery_fee'?'cod_upfront':null;
     const aftersalesKind=rpcName==='admin_aftersales_verify_return_shipping_payment'?'aftersales_return_shipping':rpcName==='admin_aftersales_exchange_decide_cost'?'aftersales_exchange_delivery':null;
-    const strictEvidence=Boolean(marketplaceKind||aftersalesKind)||rpcName==='review_wallet_deposit'||rpcName==='admin_review_wallet_loan_repayment'||rpcName==='admin_review_vacant_house_viewing_payment'||(rpcName==='admin_review_approval'&&args?.p_kind==='wallet_deposit');
+    const serviceKind=rpcName==='admin_verify_service_quotation_payment'?'service_request_fee':rpcName==='admin_verify_service_labour_payment'?'service_labour':rpcName==='admin_review_partner_billing_payment'?'service_subscription':null;
+    const strictBase=Boolean(marketplaceKind||aftersalesKind)||rpcName==='review_wallet_deposit'||rpcName==='admin_review_wallet_loan_repayment'||rpcName==='admin_review_vacant_house_viewing_payment'||(rpcName==='admin_review_approval'&&args?.p_kind==='wallet_deposit');
     const request = pendingForm.then(async() => {
       let details=null;
       if(marketplaceKind||aftersalesKind){
@@ -111,16 +113,18 @@
         details=result.data;
         if(!details?.destination||!Number.isFinite(Number(details.amount_kes))||Number(details.amount_kes)<=0)throw new Error('Official receiving account or expected amount is unavailable. Reconcile before approving.');
       }
-      return captureEvidence(strictEvidence,details);
+      if(serviceKind){const result=await originalRpc('admin_get_service_payment_review',{p_record_id:args.p_request_id||args.p_payment_id,p_kind:serviceKind});if(result.error)throw new Error(result.error.message||'Cannot load service payment details');details=result.data;if(serviceKind!=='service_subscription'||details){if(!details?.destination||!(Number(details.amount_kes)>0))throw new Error('Official LEOGO service receiving account or expected amount unavailable. Reconcile before approving.');}}
+      const strictEvidence=strictBase||Boolean(serviceKind&&details);
+      const evidence=await captureEvidence(strictEvidence,details);return {evidence,strictEvidence};
     });
     pendingForm = request.then(() => undefined, () => undefined);
-    return request.then(evidence => {
+    return request.then(({evidence,strictEvidence}) => {
       if (!evidence) return { data:null, error:{ message:'Payment verification cancelled — no notification evidence was saved.' } };
       const notesKey = rpcName === 'review_wallet_deposit' ? 'p_admin_notes'
         : rpcName === 'admin_aftersales_verify_return_shipping_payment' ? 'p_note'
         : rpcName === 'admin_aftersales_exchange_decide_cost' ? 'p_reason'
         : 'p_notes';
-      const oldNotes = String(args?.[notesKey] || '').trim().slice(0,strictEvidence?Math.max(0,499-evidence.length):10000);
+      const oldNotes = String(args?.[notesKey] || '').trim().slice(0,strictEvidence?Math.max(0,(serviceKind?1400:499)-evidence.length):10000);
       return originalRpc(rpcName, { ...args, [notesKey]: evidence + (oldNotes ? '\n' + oldNotes : '') }, options);
     }).catch(error=>({data:null,error:{message:error?.message||'Payment verification could not be prepared safely.'}}));
   };

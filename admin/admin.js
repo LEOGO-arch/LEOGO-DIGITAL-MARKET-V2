@@ -6677,12 +6677,16 @@
     const target=$('#adminServiceRequestList');if(!target)return;
     target.innerHTML=rows.length?rows.map(item=>{
       const actions=[];
+      if(item.service_completion_status==='awaiting_payment_verification'){
+        actions.push('<button class="verify" type="button" data-service-labour="'+escapeHtml(item.id)+'" data-approved="true">Verify Labour Payment</button><button class="reject" type="button" data-service-labour="'+escapeHtml(item.id)+'" data-approved="false">Reject Labour Payment</button>');
+      }
+      if(item.request_status==='completed'&&!item.service_earnings_verified&&!item.service_completion_status)actions.push('<button class="verify" type="button" data-service-labour="'+escapeHtml(item.id)+'" data-approved="true" data-legacy="true">Reconcile Historical Labour</button>');
       if(item.request_status==='awaiting_payment_verification'){
         actions.push('<button class="verify" type="button" data-service-payment="'+escapeHtml(item.id)+'" data-approved="true">Verify Fee</button>');
         actions.push('<button class="reject" type="button" data-service-payment="'+escapeHtml(item.id)+'" data-approved="false">Reject Fee</button>');
       }
       if(['submitted','payment_verified'].includes(item.request_status))actions.push('<button class="dispatch" type="button" data-dispatch-service-request="'+escapeHtml(item.id)+'">Dispatch to Provider</button>');
-      if(!['completed','cancelled'].includes(item.request_status))actions.push('<button class="cancel" type="button" data-cancel-service-request="'+escapeHtml(item.id)+'">Cancel</button>');
+      if(!['completed','cancelled'].includes(item.request_status)&&item.service_completion_status!=='awaiting_payment_verification')actions.push('<button class="cancel" type="button" data-cancel-service-request="'+escapeHtml(item.id)+'">Cancel</button>');
       const feeAmount=item.request_type==='direct'?Number(item.direct_request_fee_kes||0):Number(item.quotation_fee_kes||0);
       const feeLabel=item.request_type==='direct'?'Direct request fee':'Quotation fee';
       return '<article class="admin-service-request-card" data-admin-service-request="'+escapeHtml(item.id)+'"><header><div><strong>'+escapeHtml(item.request_reference)+'</strong><small>'+escapeHtml(formatDate(item.created_at,true))+' · '+escapeHtml(item.service_name||'Service')+'</small></div><b>'+escapeHtml(serviceRequestStatusText(item.request_status))+'</b></header>'+
@@ -6691,6 +6695,7 @@
         '<p><strong>Preferred schedule:</strong> '+escapeHtml((item.preferred_date||'Flexible date')+(item.preferred_time?' · '+String(item.preferred_time).slice(0,5):''))+(item.nearest_landmark?' · Landmark: '+escapeHtml(item.nearest_landmark):'')+'</p>'+
         (feeAmount>0?'<p><strong>'+escapeHtml(feeLabel)+':</strong> '+escapeHtml(formatMoney(feeAmount))+' · '+escapeHtml(String(item.payment_status||'').replaceAll('_',' '))+(item.payment_reference?' · Ref '+escapeHtml(item.payment_reference):'')+'</p>':'')+
         (item.provider_quote_kes?'<p><strong>Provider quotation:</strong> '+escapeHtml(formatMoney(item.provider_quote_kes))+(item.provider_quote_notes?' · '+escapeHtml(item.provider_quote_notes):'')+'</p>':'')+
+        (item.service_completion_status?'<p><strong>Labour:</strong> '+escapeHtml(formatMoney(item.service_completion_amount_kes))+' · '+escapeHtml(String(item.service_completion_status).replaceAll('_',' '))+'</p>':item.request_status==='completed'&&!item.service_earnings_verified?'<p><strong>Historical labour:</strong> not yet reconciled; settlement unavailable until original payment and customer confirmation are verified.</p>':'')+
         (item.admin_notes?'<p><strong>Admin note:</strong> '+escapeHtml(item.admin_notes)+'</p>':'')+
         '<div class="admin-service-request-actions">'+actions.join('')+'</div></article>';
     }).join(''):'<div class="reserved-module slim"><span>🛠️</span><h3>No matching service requests</h3><p>Requests in this status will appear here.</p></div>';
@@ -6722,11 +6727,16 @@
     });
   };
   const handleServiceRequestAction=async(button)=>{
-    const id=button.dataset.servicePayment||button.dataset.dispatchServiceRequest||button.dataset.cancelServiceRequest;
+    const id=button.dataset.serviceLabour||button.dataset.servicePayment||button.dataset.dispatchServiceRequest||button.dataset.cancelServiceRequest;
     if(!id)return;
     await withButtonLock(button,'Saving…',async()=>{
       let result;
-      if(button.dataset.servicePayment){
+      if(button.dataset.serviceLabour){
+        const approved=button.dataset.approved==='true';const legacy=button.dataset.legacy==='true';let rate=null;let confirmed=false;let notes='';
+        if(legacy){if(!window.confirm('Have you independently verified the historical customer confirmation and agreed original labour amount? Do not continue based on provider status alone.'))return;confirmed=true;const pct=window.prompt('Enter the original agreed commission percentage, from historical records (not the current rate):','');if(pct===null||pct.trim()===''||!Number.isFinite(Number(pct))||Number(pct)<0||Number(pct)>100)return;rate=Number(pct)/100;notes=window.prompt('Record the historical completion evidence or document reference:','')||'';if(notes.trim().length<3){globalStatus('Record the historical customer confirmation evidence.','error');return;}}
+        if(!approved){notes=window.prompt('Reason labour payment was rejected:','')||'';if(notes.trim().length<3)return;}
+        result=await db.rpc('admin_verify_service_labour_payment',{p_request_id:id,p_approved:approved,p_notes:notes||null,p_legacy_rate:rate,p_customer_confirmed:confirmed});
+      }else if(button.dataset.servicePayment){
         const approved=button.dataset.approved==='true';
         const notes=window.prompt(approved?'Optional verification note:':'Reason payment was rejected:','')||null;
         result=await db.rpc('admin_verify_service_quotation_payment',{p_request_id:id,p_approved:approved,p_notes:notes});
@@ -7086,7 +7096,12 @@
       const partnerLabel=kind==='service_provider'?'Service Provider':kind==='transport'?'Transport Provider':'Seller';
       const reference=window.prompt('Enter the actual M-Pesa / bank transaction reference after sending '+formatMoney(request.requested_amount_kes)+':','')||'';
       if(reference.trim().length<3){globalStatus('A payment reference is required before marking the request paid.','error');return;}
-      const notes=window.prompt('Settlement note (optional):','')||'';
+      let notes=window.prompt('Settlement note (optional):','')||'';
+      if(kind==='service_provider'){
+        const amount=window.prompt('Enter the actual amount sent, as shown by the official M-Pesa or bank confirmation:','');
+        if(amount===null||amount.trim()===''||Number(amount)!==Number(request.requested_amount_kes)||!/^[A-Z0-9][A-Z0-9/-]{5,40}$/i.test(reference.trim())){globalStatus('The official reference and exact sent amount must match the settlement.','error');return;}
+        notes='Verified sent amount (KSh): '+Number(amount).toFixed(2)+'\nPayout recipient verified: yes'+(notes?'\n'+notes:'');
+      }
       if(!window.confirm('Confirm the money has already been sent to the approved '+partnerLabel+' settlement account?'))return;
       await withButtonLock(button,'Recording…',async()=>{
         const rpcName=kind==='service_provider'?'admin_pay_service_provider_settlement_request':kind==='transport'?'admin_pay_transport_provider_settlement_request':'admin_pay_seller_settlement_request';
@@ -7138,10 +7153,12 @@
     const amount = Number($('#adminSettlementAmount').value);
     const reference = $('#adminSettlementReference').value.trim();
     const label = partnerType === 'seller' ? 'Seller' : partnerType === 'service_provider' ? 'Service Provider' : 'Transport Provider';
-    if (!partnerId || !accountId || !amount || amount <= 0 || reference.length < (partnerType==='seller'?6:3)) {
+    if (!partnerId || !accountId || !amount || amount <= 0 || reference.length < (['seller','service_provider'].includes(partnerType)?6:3)) {
       setFormStatus($('#adminSettlementStatus'),'Choose a Partner, approved settlement account, amount and payment reference.','error');
       return;
     }
+    let settlementNotes=$('#adminSettlementNotes').value.trim();
+    if(partnerType==='service_provider'){const sent=window.prompt('Enter the actual amount sent, from the official payment confirmation:','');if(sent===null||sent.trim()===''||Number(sent)!==amount||!/^[A-Z0-9][A-Z0-9/-]{5,40}$/i.test(reference)){setFormStatus($('#adminSettlementStatus'),'The actual sent amount and official reference must match.','error');return;}settlementNotes='Verified sent amount (KSh): '+Number(sent).toFixed(2)+'\nPayout recipient verified: yes'+(settlementNotes?'\n'+settlementNotes:'');}
     if (!window.confirm(`Confirm that KSh ${amount.toLocaleString('en-KE')} has already been sent to this approved ${label} settlement account? This does not require a Partner payout request.`)) return;
     const button = $('#adminSellerSettlementForm button[type="submit"]');
     await withButtonLock(button,'Recording…',async()=>{
@@ -7152,7 +7169,7 @@
           : 'admin_record_transport_provider_settlement';
       const args = partnerType === 'seller'
         ? {p_seller_id:partnerId,p_account_id:accountId,p_amount_kes:amount,p_reference:reference,p_notes:$('#adminSettlementNotes').value.trim()||null}
-        : {p_provider_id:partnerId,p_account_id:accountId,p_amount_kes:amount,p_reference:reference,p_notes:$('#adminSettlementNotes').value.trim()||null};
+        : {p_provider_id:partnerId,p_account_id:accountId,p_amount_kes:amount,p_reference:reference,p_notes:settlementNotes||null};
       const {error}=await db.rpc(rpcName,args);
       if(error){setFormStatus($('#adminSettlementStatus'),friendlyError(error),'error');return;}
       event.target.reset();
@@ -8499,7 +8516,7 @@
     $('#serviceQuotationFeeForm')?.addEventListener('submit',saveServiceQuotationFee);
     $('#partnerSubscriptionSettingsForm')?.addEventListener('submit',savePartnerSubscriptionSettings);
     $('#adminServiceRequestFilter')?.addEventListener('change',renderServiceRequests);
-    $('#adminServiceRequestList')?.addEventListener('click',(event)=>{const button=event.target.closest?.('[data-service-payment],[data-dispatch-service-request],[data-cancel-service-request]');if(button)handleServiceRequestAction(button);});
+    $('#adminServiceRequestList')?.addEventListener('click',(event)=>{const button=event.target.closest?.('[data-service-payment],[data-service-labour],[data-dispatch-service-request],[data-cancel-service-request]');if(button)handleServiceRequestAction(button);});
     $('#refreshAftersalesCases')?.addEventListener('click', () => withButtonLock($('#refreshAftersalesCases'), 'Refreshing…', loadAftersalesCases));
     $('#adminAftersalesSearch')?.addEventListener('input', renderAftersalesCases);
     $('#adminAftersalesStatusFilter')?.addEventListener('change', renderAftersalesCases);
