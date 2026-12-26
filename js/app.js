@@ -4973,8 +4973,7 @@
     const container=document.getElementById('customerAftersalesCaseList');
     if(!container) return;
     const cases=customerMarketplaceOrders
-      .filter((order)=>order.aftersales_case)
-      .map((order)=>({order,case:order.aftersales_case}))
+      .flatMap(order=>(Array.isArray(order.aftersales_cases)?order.aftersales_cases:order.aftersales_case?[order.aftersales_case]:[]).map(item=>({order,case:item})))
       .sort((a,b)=>new Date(b.case.created_at||0)-new Date(a.case.created_at||0));
 
     if(!cases.length){
@@ -4987,6 +4986,7 @@
         '<div class="customer-aftersales-case-top"><div><small>CASE</small><strong>'+receiptEscape(item.case_reference)+'</strong><span>Order '+receiptEscape(order.order_reference)+'</span></div>'+
           '<b class="status-'+receiptEscape(item.status)+'">'+receiptEscape(customerAftersalesStatusText(item.status))+'</b></div>'+
         '<div class="customer-aftersales-case-grid">'+
+          '<div><small>Purchased item</small><strong>'+receiptEscape(item.product_name||'Purchased item')+'</strong></div>'+
           '<div><small>Issue</small><strong>'+receiptEscape(String(item.issue_type||'').replaceAll('_',' '))+'</strong></div>'+
           '<div><small>Preferred solution</small><strong>'+receiptEscape(String(item.preferred_solution||'').replaceAll('_',' '))+'</strong></div>'+
           '<div><small>Submitted</small><strong>'+receiptEscape(customerOrderFormatDate(item.created_at))+'</strong></div>'+
@@ -5044,7 +5044,7 @@
     const empty = document.getElementById('customerActivityEmpty');
 
     const active = customerMarketplaceOrders.filter(o=>!['delivered','cancelled'].includes(o.order_status)).length;
-    const openAftersales=customerMarketplaceOrders.filter((order)=>order.aftersales_case&&['submitted','in_review','contacted'].includes(order.aftersales_case.status)).length;
+    const openAftersales=customerMarketplaceOrders.flatMap(order=>Array.isArray(order.aftersales_cases)?order.aftersales_cases:order.aftersales_case?[order.aftersales_case]:[]).filter(item=>['submitted','in_review','contacted'].includes(item.status)).length;
     const latest = customerMarketplaceOrders[0] || null;
     const ac=document.getElementById('customerActiveOrderCount');
     if(ac) ac.textContent=active;
@@ -5152,11 +5152,12 @@
         return;
       }
 
-      const [marketResult,healthResult,codFeeResult,destinationsResult]=await Promise.all([
+      const [marketResult,healthResult,codFeeResult,destinationsResult,aftersalesCasesResult]=await Promise.all([
         client.rpc('customer_list_marketplace_orders_v3'),
         client.rpc('customer_list_health_medicine_orders'),
         codFeeStatusRpcUnavailable?Promise.resolve({data:[],error:null}):client.rpc('customer_list_cod_delivery_fee_status'),
-        Promise.resolve(client.rpc('customer_list_marketplace_payment_destinations')).catch(()=>({data:[],error:true}))
+        Promise.resolve(client.rpc('customer_list_marketplace_payment_destinations')).catch(()=>({data:[],error:true})),
+        Promise.resolve(client.rpc('customer_list_marketplace_aftersales_cases')).catch(()=>({data:[],error:true}))
       ]);
       if(codFeeResult.error && (codFeeResult.error.code==='PGRST202'||codFeeResult.error.status===404))codFeeStatusRpcUnavailable=true;
       const error=marketResult.error||healthResult.error;
@@ -5180,10 +5181,12 @@
         marketplacePaymentDestination=feeAccount||null;
       }
       const paymentDestinations=new Map((Array.isArray(destinationsResult.data)?destinationsResult.data:[]).map(d=>[d.order_id,d.destination]));
+      const allAftersales=Array.isArray(aftersalesCasesResult.data)&&!aftersalesCasesResult.error?aftersalesCasesResult.data:null;
       const marketRows=(Array.isArray(marketResult.data)?marketResult.data:[]).map((row)=>({
         ...row,order_source:row.order_source||'marketplace',
         cod_delivery_fee:feeStates.get(row.id)||null,
-        marketplace_payment_destination:paymentDestinations.get(row.id)||null
+        marketplace_payment_destination:paymentDestinations.get(row.id)||null,
+        aftersales_cases:allAftersales?allAftersales.filter(item=>item.order_id===row.id):row.aftersales_case?[row.aftersales_case]:[]
       }));
       const healthRows=(Array.isArray(healthResult.data)?healthResult.data:[]).map((row)=>({
         ...row,
@@ -5263,14 +5266,10 @@
     if(select) select.value=orderId||'';
     if(status){
       status.classList.remove('is-error','is-success');
-      if(order?.aftersales_case){
-        status.textContent='Existing case '+order.aftersales_case.case_reference+' — '+customerAftersalesStatusText(order.aftersales_case.status)+'.';
-      }else{
-        status.textContent=order?'Aftersales request for '+order.order_reference+'.':'';
-      }
+      status.textContent=order?'Choose an eligible purchased item for order '+order.order_reference+'. Existing cases are shown separately in My Cases.':'';
     }
     const submit=form?.querySelector('button[type="submit"]');
-    if(submit) submit.disabled=Boolean(order?.aftersales_case&&['submitted','in_review','contacted'].includes(order.aftersales_case.status));
+    if(submit) submit.disabled=true;
     loadAftersalesItems(orderId);
   };
 
@@ -5443,6 +5442,9 @@
       '<option value="'+receiptEscape(item.item_id)+'">'+receiptEscape(item.product_name)+' — KSh '+Number(item.item_total||0).toLocaleString('en-KE')+'</option>'
     ).join('');
     if(eligibleAftersalesItems.length===1)aftersalesItemSelect.value=eligibleAftersalesItems[0].item_id;
+    const submit=aftersalesPreviewForm?.querySelector('button[type="submit"]');
+    if(submit)submit.disabled=eligibleAftersalesItems.length===0;
+    if(!eligibleAftersalesItems.length)aftersalesItemSelect.innerHTML='<option value="">No eligible items (check existing cases)</option>';
     updateAftersalesRefundForm();
   };
   aftersalesOrderSelect?.addEventListener('change',()=>{
@@ -5461,13 +5463,7 @@
       aftersalesPreviewStatus.classList.add('is-error');
       return;
     }
-    if(order.aftersales_case&&['submitted','in_review','contacted'].includes(order.aftersales_case.status)){
-      aftersalesPreviewStatus.textContent='This order already has active case '+order.aftersales_case.case_reference+'.';
-      aftersalesPreviewStatus.classList.add('is-error');
-      return;
-    }
-
-    if(!aftersalesItemSelect?.value){aftersalesPreviewStatus.textContent='Select the affected purchased item.';aftersalesPreviewStatus.classList.add('is-error');return;}
+    if(!aftersalesItemSelect?.value||!eligibleAftersalesItems.some(item=>item.item_id===aftersalesItemSelect.value)){aftersalesPreviewStatus.textContent='Select the affected eligible purchased item.';aftersalesPreviewStatus.classList.add('is-error');return;}
     if(aftersalesSolutionSelect?.value==='refund_review' && !aftersalesRefundInput?.reportValidity())return;
     const file=document.getElementById('aftersalesEvidenceFile')?.files?.[0]||null;
     const allowed=new Set(['image/jpeg','image/png','image/webp','application/pdf']);
@@ -5484,7 +5480,7 @@
 
     const submit=aftersalesPreviewForm.querySelector('button[type="submit"]');
     const original=submit.textContent;
-    let evidencePath=null;
+    let evidencePath=null,requestAttempted=false;
     submit.disabled=true;
     submit.textContent='Submitting…';
     aftersalesPreviewStatus.classList.remove('is-error','is-success');
@@ -5503,6 +5499,7 @@
         if(upload.error) throw upload.error;
       }
 
+      requestAttempted=true;
       const {data,error}=await window.leogoAuth.client.rpc('customer_submit_marketplace_aftersales_v2',{
         p_order_item_id:aftersalesItemSelect?.value,
         p_requested_refund_amount_kes:aftersalesSolutionSelect?.value==='refund_review' ? Number(aftersalesRefundInput?.value) : null,
@@ -5526,7 +5523,7 @@
       await loadCustomerMarketplaceOrders();
       prepareAftersalesOrder(orderId);
     }catch(error){
-      if(evidencePath){
+      if(evidencePath&&!requestAttempted){
         try{await window.leogoAuth.client.storage.from('marketplace-aftersales-evidence').remove([evidencePath]);}catch(_){}
       }
       aftersalesPreviewStatus.textContent=error?.message||'Aftersales case could not be submitted.';
@@ -5534,8 +5531,7 @@
     }finally{
       submit.disabled=false;
       submit.textContent=original;
-      const updated=customerMarketplaceOrders.find((item)=>item.id===orderId);
-      if(updated?.aftersales_case&&['submitted','in_review','contacted'].includes(updated.aftersales_case.status)) submit.disabled=true;
+      if(!eligibleAftersalesItems.length)submit.disabled=true;
     }
   });
 

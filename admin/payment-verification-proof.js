@@ -21,6 +21,7 @@
     admin_review_health_medicine_order_payment: a => a.p_decision === 'verify',
     admin_review_health_specialist_booking_payment: a => a.p_decision === 'verify',
     admin_aftersales_verify_return_shipping_payment: a => a.p_approve === true,
+    admin_aftersales_exchange_decide_cost: a => a.p_payment_verified === true && a.p_payer === 'customer' && Number(a.p_cost)>0,
     admin_review_pickup_station_withdrawal: a => a.p_decision === 'paid',
     admin_review_approval: a =>
       a.p_decision === 'approve' && ['premium_payment','wallet_deposit'].includes(a.p_kind)
@@ -100,14 +101,15 @@
   window.leogoRequirePaymentNotification = (rpcName, args, originalRpc, options) => {
     if (!positive[rpcName]?.(args || {})) return originalRpc(rpcName,args,options);
     const marketplaceKind=rpcName==='admin_verify_marketplace_order_payment'?'marketplace_order':rpcName==='admin_review_cod_delivery_fee'?'cod_upfront':null;
-    const strictEvidence=Boolean(marketplaceKind)||rpcName==='review_wallet_deposit'||rpcName==='admin_review_wallet_loan_repayment'||rpcName==='admin_review_vacant_house_viewing_payment'||(rpcName==='admin_review_approval'&&args?.p_kind==='wallet_deposit');
+    const aftersalesKind=rpcName==='admin_aftersales_verify_return_shipping_payment'?'aftersales_return_shipping':rpcName==='admin_aftersales_exchange_decide_cost'?'aftersales_exchange_delivery':null;
+    const strictEvidence=Boolean(marketplaceKind||aftersalesKind)||rpcName==='review_wallet_deposit'||rpcName==='admin_review_wallet_loan_repayment'||rpcName==='admin_review_vacant_house_viewing_payment'||(rpcName==='admin_review_approval'&&args?.p_kind==='wallet_deposit');
     const request = pendingForm.then(async() => {
       let details=null;
-      if(marketplaceKind){
-        const result=await originalRpc('admin_get_marketplace_payment_review',{p_order_id:args.p_order_id,p_kind:marketplaceKind});
+      if(marketplaceKind||aftersalesKind){
+        const result=marketplaceKind?await originalRpc('admin_get_marketplace_payment_review',{p_order_id:args.p_order_id,p_kind:marketplaceKind}):await originalRpc('admin_get_aftersales_fee_review',{p_case_id:args.p_case_id,p_kind:aftersalesKind});
         if(result.error)throw new Error(result.error.message||'Could not load order payment details');
         details=result.data;
-        if(!details?.destination||!Number.isFinite(Number(details.amount_kes))||Number(details.amount_kes)<=0)throw new Error('Official order payment account or expected amount is unavailable. Reconcile before approving.');
+        if(!details?.destination||!Number.isFinite(Number(details.amount_kes))||Number(details.amount_kes)<=0)throw new Error('Official receiving account or expected amount is unavailable. Reconcile before approving.');
       }
       return captureEvidence(strictEvidence,details);
     });
@@ -116,6 +118,7 @@
       if (!evidence) return { data:null, error:{ message:'Payment verification cancelled — no notification evidence was saved.' } };
       const notesKey = rpcName === 'review_wallet_deposit' ? 'p_admin_notes'
         : rpcName === 'admin_aftersales_verify_return_shipping_payment' ? 'p_note'
+        : rpcName === 'admin_aftersales_exchange_decide_cost' ? 'p_reason'
         : 'p_notes';
       const oldNotes = String(args?.[notesKey] || '').trim().slice(0,strictEvidence?Math.max(0,499-evidence.length):10000);
       return originalRpc(rpcName, { ...args, [notesKey]: evidence + (oldNotes ? '\n' + oldNotes : '') }, options);
