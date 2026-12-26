@@ -6663,13 +6663,13 @@
   const renderServiceRequests=()=>{
     const all=state.serviceRequests||[];
     $('#adminServiceRequestTotal').textContent=all.length;
-    $('#adminServicePaymentPending').textContent=all.filter(r=>r.request_status==='awaiting_payment_verification').length;
+    $('#adminServicePaymentPending').textContent=all.filter(r=>r.request_status==='awaiting_payment_verification'||r.service_completion_status==='awaiting_payment_verification').length;
     $('#adminServiceReadyDispatch').textContent=all.filter(r=>['submitted','payment_verified'].includes(r.request_status)).length;
     $('#adminServiceActiveJobs').textContent=all.filter(r=>['dispatched','accepted','quoted','quote_accepted','in_progress'].includes(r.request_status)).length;
     updateSidebarActionCounts();
     const filter=$('#adminServiceRequestFilter')?.value||'all';
     let rows=all;
-    if(filter==='awaiting_payment_verification')rows=rows.filter(r=>r.request_status===filter);
+    if(filter==='awaiting_payment_verification')rows=rows.filter(r=>r.request_status===filter||r.service_completion_status==='awaiting_payment_verification');
     if(filter==='ready')rows=rows.filter(r=>['submitted','payment_verified'].includes(r.request_status));
     if(filter==='dispatched')rows=rows.filter(r=>['dispatched','quoted'].includes(r.request_status));
     if(filter==='active')rows=rows.filter(r=>['accepted','quote_accepted','in_progress'].includes(r.request_status));
@@ -6733,7 +6733,7 @@
       let result;
       if(button.dataset.serviceLabour){
         const approved=button.dataset.approved==='true';const legacy=button.dataset.legacy==='true';let rate=null;let confirmed=false;let notes='';
-        if(legacy){if(!window.confirm('Have you independently verified the historical customer confirmation and agreed original labour amount? Do not continue based on provider status alone.'))return;confirmed=true;const pct=window.prompt('Enter the original agreed commission percentage, from historical records (not the current rate):','');if(pct===null||pct.trim()===''||!Number.isFinite(Number(pct))||Number(pct)<0||Number(pct)>100)return;rate=Number(pct)/100;notes=window.prompt('Record the historical completion evidence or document reference:','')||'';if(notes.trim().length<3){globalStatus('Record the historical customer confirmation evidence.','error');return;}}
+        if(legacy){if(!window.confirm('Have you independently verified the historical customer confirmation and agreed original labour amount? Do not continue based on provider status alone.'))return;confirmed=true;const pct=window.prompt('Enter the original agreed commission percentage, from historical records (not the current rate):','');if(pct===null||pct.trim()===''||!Number.isFinite(Number(pct))||Number(pct)<0||Number(pct)>100)return;rate=Number(pct)/100;notes=window.prompt('Record the historical completion evidence or document reference:','')||'';if(notes.trim().length<3){globalStatus('Record the historical customer confirmation evidence.','error');return;}notes='Historical customer confirmation: '+notes.trim().replace(/\s+/g,' ');}
         if(!approved){notes=window.prompt('Reason labour payment was rejected:','')||'';if(notes.trim().length<3)return;}
         result=await db.rpc('admin_verify_service_labour_payment',{p_request_id:id,p_approved:approved,p_notes:notes||null,p_legacy_rate:rate,p_customer_confirmed:confirmed});
       }else if(button.dataset.servicePayment){

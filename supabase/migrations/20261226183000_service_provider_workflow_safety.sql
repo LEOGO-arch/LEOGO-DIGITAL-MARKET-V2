@@ -26,7 +26,7 @@ alter table private.service_verified_earnings enable row level security;
 alter table private.service_client_requests enable row level security;
 revoke all on private.service_workflow_payments,private.service_reconciled_references,private.service_verified_earnings,private.service_client_requests from public,anon,authenticated;
 create or replace function private.service_valid_object(p_uid uuid,p_bucket text,p_path text) returns boolean language sql stable security definer set search_path='' as $$
- select p_path is not null and p_path like p_uid::text||'/%' and exists(select 1 from storage.objects o where o.bucket_id=p_bucket and o.name=p_path)
+ select p_path is not null and p_path like p_uid::text||'/%' and exists(select 1 from storage.objects o where o.bucket_id=p_bucket and o.name=p_path and (to_jsonb(o)->>'archived_at') is null and not coalesce((to_jsonb(o)->>'is_delete_marker')::boolean,false))
 $$;
 create or replace function private.service_guard_provider_documents() returns trigger language plpgsql security definer set search_path='' as $$
 declare v_path text;
@@ -226,7 +226,7 @@ begin
   insert into public.customer_notifications(user_id,notification_type,title,message,source_type,source_id,event_key,action_view,metadata) values(r.customer_id,'service_payment','Labour payment not verified','Correct the payment reference for '||r.request_reference||' in My Activity.','service_request',r.id,'service_labour_rejected_'||r.id||'_'||gen_random_uuid(),'orders',jsonb_build_object('reason',btrim(p_notes)));
   return jsonb_build_object('ok',true,'completion_status','payment_rejected');
  end if;
- if legacy and (not coalesce(p_customer_confirmed,false) or p_legacy_rate is null or p_legacy_rate not between 0 and 1 or char_length(btrim(coalesce(p_notes,'')))<3) then raise exception 'Verify original customer completion and agreed commission before historical payout';end if;
+ if legacy and (not coalesce(p_customer_confirmed,false) or p_legacy_rate is null or p_legacy_rate not between 0 and 1 or p_legacy_rate<>round(p_legacy_rate,6) or regexp_match(coalesce(p_notes,''),'^Historical customer confirmation:[[:blank:]]*[^[:space:]].{2,}$','im') is null) then raise exception 'Verify original customer completion and agreed commission before historical payout';end if;
  amt:=case when legacy then coalesce(r.provider_labour_kes,r.provider_quote_kes) else r.service_completion_amount_kes end;
  rate:=case when legacy then p_legacy_rate else r.service_commission_rate end;
  if coalesce(amt,0)<=0 or rate is null or rate not between 0 and 1 then raise exception 'Agreed labour amount and commission required';end if;
