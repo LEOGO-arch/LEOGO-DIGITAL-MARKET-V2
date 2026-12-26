@@ -53,7 +53,7 @@
     if(details){
       const d=details.destination||{};
       const destination=[d.display_name,d.account_type==='mpesa_till'?'Till '+(d.till_number||''):d.account_type==='mpesa_paybill'?'Paybill '+(d.paybill_number||'')+' · account '+(d.account_number||''):[d.bank_name,d.account_number,d.account_name].filter(Boolean).join(' · ')].filter(Boolean).join(' · ');
-      card.querySelector('[data-marketplace-expected]').textContent='Expected official payment: KSh '+Number(details.amount_kes).toFixed(2)+' · '+destination+(details.requires_customer_match?(details.submitted_reference?' · Submitted code: '+details.submitted_reference:' · Customer must correct the missing or invalid payment code.'):' · Independently reconcile the historical or collected funds.');
+      card.querySelector('[data-marketplace-expected]').textContent='Expected official payment: KSh '+Number(details.amount_kes).toFixed(2)+' · '+destination+(details.requires_customer_match?(details.submitted_reference?' · Submitted code: '+details.submitted_reference:' · Customer must correct the missing or invalid payment code.'):(details.servicePayment?' · Independently reconcile historical service funds.':' · Reconcile COD funds collected at handover.'));
     }
     const reference = card.elements.reference;
     if(strictEvidence)reference.required=true;
@@ -113,7 +113,7 @@
         details=result.data;
         if(!details?.destination||!Number.isFinite(Number(details.amount_kes))||Number(details.amount_kes)<=0)throw new Error('Official receiving account or expected amount is unavailable. Reconcile before approving.');
       }
-      if(serviceKind){const result=await originalRpc('admin_get_service_payment_review',{p_record_id:args.p_request_id||args.p_payment_id,p_kind:serviceKind});if(result.error)throw new Error(result.error.message||'Cannot load service payment details');details=result.data;if(serviceKind!=='service_subscription'||details){if(!details?.destination||!(Number(details.amount_kes)>0))throw new Error('Official LEOGO service receiving account or expected amount unavailable. Reconcile before approving.');}}
+      if(serviceKind){const result=await originalRpc('admin_get_service_payment_review',{p_record_id:args.p_request_id||args.p_payment_id,p_kind:serviceKind});if(result.error)throw new Error(result.error.message||'Cannot load service payment details');details=result.data?{...result.data,servicePayment:true}:null;if(serviceKind!=='service_subscription'||details){if(!details?.destination||!(Number(details.amount_kes)>0))throw new Error('Official LEOGO service receiving account or expected amount unavailable. Reconcile before approving.');}}
       const strictEvidence=strictBase||Boolean(serviceKind&&details);
       const evidence=await captureEvidence(strictEvidence,details);return {evidence,strictEvidence};
     });
