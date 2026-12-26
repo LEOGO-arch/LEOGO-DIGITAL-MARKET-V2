@@ -850,7 +850,7 @@ function renderProviderEarnings(){
   if($('#providerAvailableBalance'))$('#providerAvailableBalance').textContent=money(report.available_balance_kes);
   if($('#providerPeriodGross'))$('#providerPeriodGross').textContent=money(report.period_gross_kes);
   if($('#providerPeriodCommission'))$('#providerPeriodCommission').textContent=money(report.period_commission_kes);
-  if($('#providerCommissionRate'))$('#providerCommissionRate').textContent=(Number(report.commission_rate||0)*100).toFixed(0)+'% referral commission';
+  if($('#providerCommissionRate'))$('#providerCommissionRate').textContent=(Number(report.commission_rate||0)*100).toFixed(0)+'% current referral commission · completed verified jobs retain their agreed rate.'+(Number(report.unverified_historical_labour_kes||0)>0?' Historical labour '+money(report.unverified_historical_labour_kes)+' awaits payment reconciliation.':'');
   if($('#providerPeriodEarnings'))$('#providerPeriodEarnings').textContent=money(report.period_net_kes);
   if($('#providerCumulativeEarnings'))$('#providerCumulativeEarnings').textContent=money(report.cumulative_net_kes);
   if($('#providerReportAvailableBalance'))$('#providerReportAvailableBalance').textContent=money(report.available_balance_kes);
@@ -2798,14 +2798,16 @@ function renderProviderJobs(){
       actions='<form class="provider-quote-form" data-provider-quote-form="'+escapeHtml(item.id)+'"><input name="amount" type="number" min="1" max="'+quoteMax+'" step="0.01" placeholder="'+(item.service_flash_sale_applied?'Max Flash Sale '+money(quoteMax):'Quote amount (KSh)')+'" required><input name="valid_until" type="date" min="'+new Date().toISOString().slice(0,10)+'" aria-label="Quotation valid until"><textarea name="notes" maxlength="1000" rows="3" placeholder="Quotation scope, work included, materials, conditions or notes"></textarea><button type="submit">Send Quotation</button></form><div class="provider-job-actions"><button class="danger" type="button" data-provider-job-action="decline" data-job-id="'+escapeHtml(item.id)+'">Decline Request</button></div>';
     }else if(['accepted','quote_accepted'].includes(item.request_status)){
       actions='<div class="provider-job-actions"><button class="primary" type="button" data-provider-job-action="start" data-job-id="'+escapeHtml(item.id)+'">Start Service</button></div>';
-    }else if(item.request_status==='in_progress'){
-      actions='<div class="provider-job-actions"><button class="primary" type="button" data-provider-job-action="complete" data-job-id="'+escapeHtml(item.id)+'">Mark Completed</button></div>';
+    }else if(item.request_status==='in_progress'&&(!item.service_completion_status||item.service_completion_status==='disputed')){
+      actions='<div class="provider-job-actions"><button class="primary" type="button" data-provider-job-action="complete" data-job-id="'+escapeHtml(item.id)+'">Report Work Finished</button></div>';
+    }else if(item.request_status==='in_progress'&&item.service_completion_status){
+      actions='<p><strong>'+escapeHtml({awaiting_customer_confirmation:'Waiting for customer confirmation',awaiting_payment_verification:'Waiting for verified labour payment',payment_rejected:'Payment correction required'}[item.service_completion_status]||item.service_completion_status)+'</strong> · Earnings are not yet available.</p>';
     }
     return '<article class="provider-job-card"><header><div><strong>'+escapeHtml(item.request_reference)+'</strong><small>'+escapeHtml(formatDate(item.created_at))+' · '+escapeHtml(item.service_name||'Service')+'</small></div><b>'+escapeHtml(providerJobStatusText(item.request_status))+'</b></header>'+
       '<div class="provider-job-grid"><div><small>CUSTOMER</small><strong>'+escapeHtml(item.customer_name||'Customer')+'</strong><span>'+escapeHtml(item.customer_phone||'—')+'</span></div><div><small>LOCATION</small><strong>'+escapeHtml(item.service_location||'—')+'</strong><span>'+escapeHtml([item.service_town_estate,item.service_sub_county,item.service_county].filter(Boolean).join(', ')||item.nearest_landmark||'No detailed location supplied')+'</span></div><div><small>REQUEST TYPE</small><strong>'+(item.request_type==='quotation'?'Quotation':'Direct service')+'</strong><span>'+escapeHtml((item.preferred_date||'Flexible date')+(item.preferred_time?' · '+String(item.preferred_time).slice(0,5):''))+'</span></div></div>'+
       (item.location_description?'<p><strong>Location description:</strong> '+escapeHtml(item.location_description)+'</p>':'')+
       (item.nearest_landmark?'<p><strong>Nearest landmark:</strong> '+escapeHtml(item.nearest_landmark)+'</p>':'')+
-      ((item.latitude!=null&&item.longitude!=null)?'<p><strong>Pinned coordinates:</strong> '+escapeHtml(String(item.latitude))+', '+escapeHtml(String(item.longitude))+' · <a href="https://www.google.com/maps?q='+encodeURIComponent(String(item.latitude)+','+String(item.longitude))+'" target="_blank" rel="noopener">Open in Google Maps ↗</a></p>':(item.map_link?'<p><a href="'+escapeHtml(item.map_link)+'" target="_blank" rel="noopener">Open customer location ↗</a></p>':''))+
+      ((item.latitude!=null&&item.longitude!=null)?'<p><strong>Pinned coordinates:</strong> '+escapeHtml(String(item.latitude))+', '+escapeHtml(String(item.longitude))+' · <a href="https://www.google.com/maps?q='+encodeURIComponent(String(item.latitude)+','+String(item.longitude))+'" target="_blank" rel="noopener">Open in Google Maps ↗</a></p>':(/^https:\/\/[^\s]+$/i.test(item.map_link||'')?'<p><a href="'+escapeHtml(item.map_link)+'" target="_blank" rel="noopener">Open customer location ↗</a></p>':''))+
       '<p><strong>Customer details:</strong> '+escapeHtml(item.request_details||'—')+'</p>'+
       (item.service_flash_sale_applied?'<div class="restricted-notice">⚡ Flash Sale price locked at '+escapeHtml(money(item.service_price_snapshot_kes))+' for this customer request. Do not quote or complete this service above that amount.</div>':'')+
       (item.provider_quote_kes?'<p><strong>Your quotation:</strong> '+escapeHtml(money(item.provider_quote_kes))+(item.provider_quote_notes?' · '+escapeHtml(item.provider_quote_notes):'')+'</p>':'')+
@@ -2820,7 +2822,7 @@ async function updateProviderJob(id,action,quote=null,notes=null,button=null,quo
     if(action==='decline'&&notes.trim().length<3)return;
     const {error}=await client.rpc('service_provider_update_job',{p_request_id:id,p_action:action,p_quote_kes:quote,p_notes:notes||null,p_quote_valid_until:quoteValidUntil||null,p_final_amount_kes:finalAmount});
     if(error)throw error;
-    status($('#providerJobStatus'),'Service job updated successfully.','success');
+    status($('#providerJobStatus'),action==='complete'?'Work reported finished. Customer confirmation and payment verification are required before earnings become available.':'Service job updated successfully.','success');
     await Promise.all([loadProviderJobs(),loadProviderNotifications(),loadProviderEarnings()]);
   }catch(error){status($('#providerJobStatus'),error?.message||'Service job could not be updated.','error');}
   finally{if(button){button.disabled=false;button.textContent=original;}}
@@ -2834,8 +2836,8 @@ $('#providerJobList')?.addEventListener('click',(event)=>{
   if(action==='complete'&&item?.request_type==='direct'){
     const flashCap=item.service_flash_sale_applied?Number(item.service_price_snapshot_kes||0):0;
     const answer=window.prompt(
-      flashCap>0?'Enter the final labour amount. This Flash Sale request cannot exceed '+money(flashCap)+':':'Enter the final agreed labour amount for this completed direct service (KSh):',
-      flashCap>0?String(flashCap):''
+      flashCap>0?'Enter the final labour amount. This Flash Sale request cannot exceed '+money(flashCap)+':':'Enter the agreed labour amount for customer confirmation and payment (KSh):',
+      flashCap>0?String(flashCap):(item.service_pricing_model_snapshot==='fixed'?String(item.service_price_snapshot_kes||''):'')
     );
     if(answer===null)return;
     finalAmount=Number(answer);
@@ -3195,15 +3197,16 @@ $('#providerPhotoForm')?.addEventListener('submit',async(event)=>{
       profileFile?uploadProviderPublicPhoto(profileFile):Promise.resolve(null),
       passportFile?uploadProviderPassportPhoto(passportFile):Promise.resolve(null)
     ]);
-    const {data,error}=await client.rpc('service_provider_update_profile_photos',{
+    const approved=provider?.application_status==='approved';
+    const {data,error}=approved?await client.rpc('service_provider_submit_profile_change_v2',{p_payload:{business_name:provider.business_name,owner_name:provider.owner_name,id_number:provider.id_number,phone:provider.phone,primary_service:provider.primary_service,service_category:provider.service_category,experience_years:provider.experience_years,county_code:provider.county_code,sub_county_code:provider.sub_county_code,town:provider.town,location_details:provider.location_details,business_description:provider.business_description,service_area_notes:provider.service_area_notes,business_id_document_path:provider.business_id_document_path,business_licence_path:provider.business_licence_path,registration_certificate_path:provider.registration_certificate_path,professional_licence_path:provider.professional_licence_path,other_permit_paths:provider.other_permit_paths||[],shop_latitude:provider.shop_latitude,shop_longitude:provider.shop_longitude,shop_map_link:provider.shop_map_link,profile_picture_path:profilePath||provider.profile_picture_path,passport_photo_path:passportPath||provider.passport_photo_path}}):await client.rpc('service_provider_update_profile_photos',{
       p_profile_picture_path:profilePath,
       p_passport_photo_path:passportPath
     });
     if(error)throw error;
-    provider=data||provider;
+    if(!approved)provider=data||provider;
     form.reset();
     renderProviderPhotoManager();
-    status($('#providerPhotoStatus'),'Profile photos saved successfully.','success');
+    status($('#providerPhotoStatus'),approved?'Profile photos submitted for Admin approval.':'Profile photos saved successfully.','success');
     window.setTimeout(()=>openProviderView('overview'),700);
   }catch(error){
     status($('#providerPhotoStatus'),error?.message||'Profile photos could not be saved.','error');

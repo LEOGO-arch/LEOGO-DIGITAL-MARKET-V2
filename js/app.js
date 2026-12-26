@@ -6350,7 +6350,7 @@
     const target=document.getElementById('serviceRequestStatus');target.textContent='';target.className='service-request-status';
     try{
       const requestType=document.getElementById('serviceRequestType').value;
-      const {data,error}=await window.leogoAuth.client.rpc('customer_create_service_request',{
+      const args={
         p_service_id:document.getElementById('serviceRequestServiceId').value,
         p_request_type:requestType,
         p_request_details:document.getElementById('serviceRequestDetails').value.trim(),
@@ -6366,7 +6366,12 @@
         p_map_link:document.getElementById('serviceRequestMapLink').value.trim()||null,
         p_latitude:document.getElementById('serviceRequestLatitude').value===''?null:Number(document.getElementById('serviceRequestLatitude').value),
         p_longitude:document.getElementById('serviceRequestLongitude').value===''?null:Number(document.getElementById('serviceRequestLongitude').value)
-      });
+      };
+      const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(args)));
+      const attemptKey='leogo-service-request-'+(window.leogoAuth?.getUser?.()?.id||'session')+'-'+Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+      let attempt;try{attempt=JSON.parse(sessionStorage.getItem(attemptKey)||'null');}catch(_){}
+      if(!attempt||Date.now()-attempt.at>120000){attempt={id:crypto.randomUUID(),at:Date.now()};try{sessionStorage.setItem(attemptKey,JSON.stringify(attempt));}catch(_){}}
+      const {data,error}=await window.leogoAuth.client.rpc('customer_create_service_request_v2',{...args,p_client_request_id:attempt.id});
       if(error)throw error;
       target.textContent='✓ Request '+data.request_reference+' submitted successfully.';target.classList.add('success');
       await loadCustomerServiceRequests();
@@ -6406,6 +6411,16 @@
     }
     return '<div class="customer-service-review-state rejected"><strong>Review not published</strong><small>'+receiptEscape(item.review_admin_notes||'Review the feedback and resubmit when ready.')+'</small><button type="button" data-rate-service-request="'+receiptEscape(item.id)+'">Edit & Resubmit Review</button></div>';
   };
+  const serviceQuoteExpired=item=>Boolean(item.quote_valid_until&&item.quote_valid_until<new Date().toLocaleDateString('sv-SE',{timeZone:'Africa/Nairobi'}));
+  const serviceCompletionHtml=item=>{
+    const id=receiptEscape(item.id);
+    if(item.service_completion_status==='awaiting_customer_confirmation'||item.service_completion_status==='payment_rejected'){
+      return '<div class="customer-service-quote-actions"><p><strong>Provider reported work finished: '+receiptEscape(money(item.service_completion_amount_kes))+'</strong><br>Confirm the completed work and agreed amount. Pay LEOGO only using the official account shown below. Request fees are separate.</p><button type="button" data-service-completion-details="'+id+'">View official payment instructions</button><div data-service-completion-instructions="'+id+'"></div><form data-service-completion-form="'+id+'" hidden><label><input type="checkbox" name="confirmed" required> I confirm the work is completed and the displayed amount is agreed.</label><label>Payment reference <input type="text" name="reference" minlength="6" maxlength="41" required autocomplete="off"></label><button type="submit">Confirm work &amp; submit payment</button></form>'+ (item.service_completion_status==='awaiting_customer_confirmation'?'<button class="reject" type="button" data-service-completion-dispute="'+id+'">Report a problem</button>':'<small>Previous payment could not be verified. Submit the corrected official reference.</small>')+'</div>';
+    }
+    if(item.service_completion_status==='awaiting_payment_verification')return '<p><strong>Work confirmed · awaiting LEOGO labour payment verification</strong></p>';
+    if(item.service_completion_status==='disputed')return '<p><strong>Completion disputed · LEOGO will review before payment.</strong></p>';
+    return '';
+  };
   const renderCustomerServiceRequests=()=>{
     const target=document.getElementById('customerServiceRequests');
     const rows=filteredCustomerServiceRequests();
@@ -6421,7 +6436,8 @@
       (item.provider_quote_notes?'<p>'+receiptEscape(item.provider_quote_notes)+'</p>':'')+
       (item.admin_notes?'<p><strong>Admin note:</strong> '+receiptEscape(item.admin_notes)+'</p>':'')+
       (item.provider_quote_kes?'<div class="customer-service-quote-download"><button class="download-quote" type="button" data-download-service-quote="'+receiptEscape(item.id)+'">⬇ Download LEOGO Quotation PDF</button>'+(item.quote_reference?'<small>'+receiptEscape(item.quote_reference)+(item.quote_valid_until?' · Valid until '+receiptEscape(item.quote_valid_until):'')+'</small>':'')+'</div>':'')+
-      (item.request_status==='quoted'?'<div class="customer-service-quote-actions"><button type="button" data-service-quote-decision="'+receiptEscape(item.id)+'" data-accept="true">Accept '+receiptEscape(money(item.provider_quote_kes))+'</button><button class="reject" type="button" data-service-quote-decision="'+receiptEscape(item.id)+'" data-accept="false">Reject Quotation</button></div>':'')+
+      (item.request_status==='quoted'?'<div class="customer-service-quote-actions">'+(serviceQuoteExpired(item)?'<p>Quotation expired. Contact LEOGO for an updated quotation.</p>':'<button type="button" data-service-quote-decision="'+receiptEscape(item.id)+'" data-accept="true">Accept '+receiptEscape(money(item.provider_quote_kes))+'</button>')+'<button class="reject" type="button" data-service-quote-decision="'+receiptEscape(item.id)+'" data-accept="false">Reject Quotation</button></div>':'')+
+      (['payment_rejected','awaiting_payment_verification'].includes(item.request_status)?'<button type="button" data-service-fee-correction="'+receiptEscape(item.id)+'">Correct request fee reference</button>':'')+serviceCompletionHtml(item)+
       customerServiceReviewActionHtml(item)+
       '</article>'
     ).join('');
@@ -6430,6 +6446,44 @@
     const empty=document.getElementById('customerActivityEmpty');
     if(empty)empty.hidden=Boolean(rows.length||productVisible);
   };
+  document.addEventListener('click',async event=>{
+    const details=event.target.closest?.('[data-service-completion-details]');
+    const dispute=event.target.closest?.('[data-service-completion-dispute]');
+    const fee=event.target.closest?.('[data-service-fee-correction]');
+    const b=details||dispute||fee;if(!b)return;
+    b.disabled=true;
+    try{
+      const rpc=window.leogoAuth.client;
+      if(details){
+        const id=b.dataset.serviceCompletionDetails;
+        const {data,error}=await rpc.rpc('customer_get_service_completion_payment',{p_request_id:id});if(error)throw error;
+        if(!data?.destination)throw new Error('Official LEOGO payment destination is not available. Contact Customer Care before paying.');
+        const panel=document.querySelector('[data-service-completion-instructions="'+id+'"]');
+        panel.innerHTML=servicePaymentDestinationHtml(data.destination);
+        window.leogoPayments?.renderInstructions(panel,data.destination,'Service Labour Payment Instructions');
+        const form=document.querySelector('[data-service-completion-form="'+id+'"]');if(form)form.hidden=false;
+      }else if(dispute){
+        const reason=window.prompt('What problem remains with the service? Do not pay until resolved.','');
+        if(reason===null)return;
+        const {error}=await rpc.rpc('customer_dispute_service_completion',{p_request_id:b.dataset.serviceCompletionDispute,p_reason:reason.trim()});if(error)throw error;
+        await loadCustomerServiceRequests();
+      }else{
+        const reference=window.prompt('Enter the corrected official payment reference. Do not pay again if you already paid.','');
+        if(reference===null)return;
+        const {error}=await rpc.rpc('customer_retry_service_request_fee',{p_request_id:b.dataset.serviceFeeCorrection,p_payment_reference:reference.trim()});if(error)throw error;
+        await loadCustomerServiceRequests();
+      }
+    }catch(error){window.alert(error?.message||'Service action could not be saved.');}finally{b.disabled=false;}
+  });
+  document.addEventListener('submit',async event=>{
+    const form=event.target.closest?.('[data-service-completion-form]');if(!form)return;
+    event.preventDefault();if(!form.reportValidity())return;
+    const button=form.querySelector('button[type="submit"]');button.disabled=true;
+    try{
+      const {error}=await window.leogoAuth.client.rpc('customer_confirm_service_completion',{p_request_id:form.dataset.serviceCompletionForm,p_payment_reference:form.elements.reference.value.trim()});
+      if(error)throw error;await loadCustomerServiceRequests();
+    }catch(error){window.alert(error?.message||'Confirmation could not be recorded.');}finally{button.disabled=false;}
+  });
   const serviceQuoteLocationText=(item)=>[
     item.service_location,
     item.service_town_estate,
@@ -6523,7 +6577,7 @@
       const note='This quotation was generated through LEOGO DIGITAL MARKET from the quotation submitted by the service provider. Acceptance is recorded through the customer account.';
       doc.text(doc.splitTextToSize(note,166),margin+7,y+7);
 
-      const mapUrl=coords?'https://www.google.com/maps?q='+encodeURIComponent(coords):(item.map_link||'');
+      const mapUrl=coords?'https://www.google.com/maps?q='+encodeURIComponent(coords):(/^https:\/\/[^\s]+$/i.test(item.map_link||'')?item.map_link:'');
       if(mapUrl){
         y+=29;doc.setTextColor(13,90,167);doc.setFont('helvetica','bold');doc.setFontSize(8);
         doc.textWithLink('Open pinned service location in Google Maps',margin,y,{url:mapUrl});
