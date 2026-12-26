@@ -3,7 +3,7 @@ begin;
 create temp table service_safety_qa(test text,outcome text);
 do $$
 declare a uuid:=gen_random_uuid();c uuid:=gen_random_uuid();f uuid:=gen_random_uuid();p uuid:=gen_random_uuid();p2 uuid:=gen_random_uuid();
- sid uuid;ra uuid;rb uuid;rc uuid;rd uuid;rf uuid;acct uuid:=gen_random_uuid();payout uuid:=gen_random_uuid();bill uuid:=gen_random_uuid();attempt uuid:=gen_random_uuid();z jsonb;county_code text;sub_code text;county_name text;sub_name text;docpath text:=p::text||'/qa-id.pdf';note text;payid uuid;
+ sid uuid;ra uuid;rb uuid;rc uuid;rd uuid;rf uuid;acct uuid:=gen_random_uuid();payout uuid:=gen_random_uuid();bill uuid:=gen_random_uuid();attempt uuid:=gen_random_uuid();z jsonb;county_code text;sub_code text;county_name text;sub_name text;docpath text:=p::text||'/qa-id.pdf';note text;payid uuid;raw_count bigint;
 begin
  insert into auth.users(id,aud,role,email,created_at,updated_at) select u,'authenticated','authenticated',concat('qa-service-',u,'@example.invalid'),now(),now() from unnest(array[a,c,f,p,p2]) u;
  insert into public.admin_users(user_id,display_name,role,status) values(a,'QA Admin','super_admin','active');
@@ -99,6 +99,8 @@ begin
  z:=public.service_provider_list_jobs();
  if exists(select 1 from jsonb_array_elements(z) x where x->>'id'=rc::text) then raise exception 'QA FAILURE pre-dispatch cancellation exposed';end if;
  insert into service_safety_qa values('pre-dispatch cancellation remains private','PASS');
+ execute 'SET LOCAL ROLE authenticated';select count(*) into raw_count from public.service_requests where id in (ra,rc);execute 'RESET ROLE';if raw_count<>0 then raise exception 'QA FAILURE provider raw service records exposed';end if;
+ insert into service_safety_qa values('raw provider payment row access','blocked');
  perform set_config('request.jwt.claim.sub',c::text,true);
  z:=public.customer_create_service_request(sid,'direct','synthetic suspended provider','QA location',null,current_date+2,'QA-SUSP-001','12:00',null,null,null,null,null,null,null);rd:=(z->>'request_id')::uuid;
  perform set_config('request.jwt.claim.sub',a::text,true);
