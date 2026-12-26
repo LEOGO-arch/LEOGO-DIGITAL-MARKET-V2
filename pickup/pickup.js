@@ -708,12 +708,14 @@ const runParcelAction=async(mode,code,notes='',photoFile=null,customerIdNumber='
   if(!window.confirm(message))return null;
 
   let proofPath='';
+  let submitted=false;
   try{
     proofPath=await uploadParcelProof(photoFile,mode,p.parcel_id);
-    const rpc=mode==='receive'?'pickup_partner_receive_parcel':'pickup_partner_handover_parcel';
+    const rpc=mode==='receive'?'pickup_partner_receive_parcel':'pickup_partner_handover_parcel_v2';
     const args=mode==='receive'
       ? {p_code:parsed,p_notes:notes.trim()||null,p_receive_photo_path:proofPath}
-      : {p_code:parsed,p_notes:notes.trim()||null,p_handover_photo_path:proofPath,p_customer_id_number:cleanId};
+      : {p_code:parsed,p_notes:notes.trim()||null,p_handover_photo_path:proofPath,p_customer_id_number:cleanId,p_cod_payment_confirmed:p.payment_status==='cod_due'};
+    submitted=true;
     const {data,error}=await client.rpc(rpc,args);
     if(error)throw error;
     await loadAll();
@@ -721,7 +723,8 @@ const runParcelAction=async(mode,code,notes='',photoFile=null,customerIdNumber='
     lookupParcel(p.order_reference||parsed);
     return data;
   }catch(error){
-    if(proofPath)await removeParcelProof(proofPath);
+    // When the RPC may already have committed, never remove its linked evidence.
+    if(proofPath&&!submitted)await removeParcelProof(proofPath);
     throw error;
   }
 };
