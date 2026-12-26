@@ -19,7 +19,7 @@ root.innerHTML=`
   <details class="aftersales-negotiation-history"><summary>Reactivate expired Aftersales application</summary><form id="aftersalesExtensionForm" class="aftersales-negotiation-form"><label>Valid until (Kenya local time)<input type="datetime-local" name="until" required></label><label class="wide">Reason for reactivation<textarea name="reason" required minlength="5" maxlength="1000" rows="2"></textarea></label><button class="primary-button" type="submit">Approve reactivation</button><p id="aftersalesExtensionStatus" role="status"></p></form></details>
   <p role="status" id="aftersalesNegotiationAdminStatus" aria-live="polite"></p>
   <section class="aftersales-negotiation-history" id="aftersalesNegotiationHistory" hidden><h4>Seller & Customer Negotiation</h4><div id="aftersalesNegotiationSummary"></div><details><summary>View case activity timeline</summary><div id="aftersalesNegotiationEvents"></div></details></section>
-  <section class="aftersales-negotiation-history" id="aftersalesRefundControl" hidden><h4>Return inspection & refund control</h4><p>Confirm the return was physically received in the Pickup Station returns system. Refunds must be paid separately; this form records authorized external settlement only.</p><p id="aftersalesRefundReviewStatus">Not yet reviewed</p><form id="aftersalesRefundControlForm" class="aftersales-negotiation-form"><label>Action<select name="action"><option value="approve_inspection">Approve physical inspection</option><option value="reject_inspection">Reject physical inspection</option><option value="record_payment_pending">Approve refund for manual payment</option><option value="record_payment_paid">Record completed refund payment</option></select></label><label class="wide">Inspection or payment note<textarea name="note" rows="2" maxlength="2000"></textarea></label><label>External payment reference (required if recording paid)<input name="reference" maxlength="120"></label><button type="submit" class="primary-button">Record Authorized Action</button><p role="status" id="aftersalesRefundActionStatus"></p></form></section>
+  <section class="aftersales-negotiation-history" id="aftersalesRefundControl" hidden><h4>Return inspection & refund control</h4><p>Verify physical seller receipt, inspection, original payment method and seller settlement responsibility. External refunds are recorded only after actual transfer; wallet refunds credit the original wallet only after explicit Admin authorization.</p><p id="aftersalesRefundReviewStatus">Not yet reviewed</p><form id="aftersalesRefundControlForm" class="aftersales-negotiation-form"><label>Action<select name="action"><option value="approve_inspection">Approve physical inspection</option><option value="reject_inspection">Reject physical inspection</option><option value="record_payment_pending">Approve refund for manual payment</option><option value="record_payment_paid">Record completed external refund payment</option><option value="record_wallet_refund">Credit authorized wallet refund</option></select></label><label class="wide">Inspection or payment note<textarea name="note" rows="2" maxlength="2000"></textarea></label><label>Official transfer or wallet reconciliation reference<input name="reference" maxlength="41"></label><div data-refund-finance-fields hidden><label>Exact verified refund amount (KSh)<input name="verifiedAmount" type="number" step="0.01" min="0.01"></label><label><input type="checkbox" name="recipientVerified"> Original customer / refund recipient independently verified</label><label><input type="checkbox" name="settlementReviewed"> I reconciled the seller settlement and approved recovery treatment.</label><label>Seller refund responsibility<select name="responsibility"><option value="">Choose responsibility</option><option value="seller_recovery">Approved seller refund liability</option><option value="leogo_absorbs">LEOGO absorbs</option></select></label></div><button type="submit" class="primary-button">Record Authorized Action</button><p role="status" id="aftersalesRefundActionStatus"></p></form></section>
   <section class="aftersales-negotiation-intervention" id="aftersalesIntervention" hidden><h4>LEOGO Intervention</h4><p>This case requires LEOGO Customer Care review. Review the seller response and customer comments, then use the existing <strong>Update the case</strong> section above to record the decision and notify the customer.</p></section>`;
 detail.insertAdjacentElement('afterend',root);
 const $=s=>root.querySelector(s);
@@ -30,6 +30,7 @@ let selected=null;
 let loadToken=0;
 let negotiations=[];
 let currentReturnId='';
+let refundContext=null;
 const returnOps=document.createElement('section');
 returnOps.className='content-card aftersales-negotiation-card';
 returnOps.hidden=true;
@@ -96,7 +97,7 @@ async function refreshExchangeAdmin(){
  if(!n||!selected)return;
  const result=await db.rpc('aftersales_exchange_list',{p_role:'admin'});
  const shipment=Array.isArray(result.data)?result.data.find(s=>s.case_id===n.case_id):null;
- exchangeOps.querySelector('#exchangeAdminCostForm').hidden=!shipment||!['packed_ready','assigned'].includes(shipment.status);
+ exchangeOps.querySelector('#exchangeAdminCostForm').hidden=!shipment||shipment.status!=='packed_ready'||shipment.payment_verified;
  exchangeOps.querySelector('#exchangeAdminRiderForm').hidden=!shipment||shipment.status!=='packed_ready';
  if(result.error){exchangeStatus.textContent=result.error.message;return;}
  exchangeStatus.textContent=shipment?'Exchange '+shipment.reference+' · '+shipment.status.replaceAll('_',' ')+' · Customer delivery choice: '+(shipment.customer_delivery_choice==='door'?'Door (fee and payment verification required)':shipment.customer_delivery_choice==='pickup_station'?'Pickup Station collection':'Awaiting customer choice')+' · Sorting Center transit optional · Station handover commission: KSh 0':'Seller has not packed an approved exchange yet.';
@@ -113,7 +114,9 @@ async function refreshExchangeAdmin(){
 }
 exchangeOps.querySelector('#exchangeAdminCostForm').addEventListener('submit',async e=>{
  e.preventDefault();const form=e.currentTarget,n=activeRecord();if(!n||!selected)return;
+ const button=form.querySelector('button[type=submit]');button.disabled=true;
  const result=await db.rpc('admin_aftersales_exchange_decide_cost',{p_case_id:n.case_id,p_payer:form.elements.payer.value,p_cost:Number(form.elements.cost.value),p_reason:form.elements.reason.value,p_payment_verified:form.elements.verified.checked,p_payment_reference:form.elements.reference.value.trim()||null});
+ button.disabled=false;
  form.querySelector('[role=status]').textContent=result.error?.message||'Charge decision recorded.';if(!result.error)await refreshExchangeAdmin();
 });
 exchangeOps.querySelector('#exchangeAdminRiderForm').addEventListener('submit',async e=>{
@@ -229,21 +232,46 @@ const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const stageLabel=x=>String(x||'Not forwarded').replaceAll('_',' ').replace(/\\b\\w/g,c=>c.toUpperCase());
 const signal=(message,bad=false)=>{status.textContent=message;status.classList.toggle('is-error',bad);};
 const activeRecord=()=>negotiations.find(x=>x.case_id===selected?.case_id);
-async function loadRefundReview(){
-const pane=$('#aftersalesRefundControl');
-const n=activeRecord();
-pane.hidden=!(n?.stage==='customer_accepted'&&n?.solution_kind==='return_refund');
-if(pane.hidden||!selected)return;
-const {data,error}=await db.rpc('admin_get_aftersales_refund_review',{p_case_id:selected.case_id});
-$('#aftersalesRefundReviewStatus').textContent=error?error.message:'Current refund control status: '+(data?.status||'Awaiting physical return and inspection');
+const refundForm=$('#aftersalesRefundControlForm');
+function syncRefundFields(){
+ const action=refundForm.elements.action.value,isFinal=['record_payment_paid','record_wallet_refund'].includes(action);
+ refundForm.querySelector('[data-refund-finance-fields]').hidden=!isFinal;
 }
-$('#aftersalesRefundControlForm').addEventListener('submit',async event=>{
+refundForm.elements.action.addEventListener('change',syncRefundFields);
+async function loadRefundReview(){
+ const pane=$('#aftersalesRefundControl'),n=activeRecord();
+ pane.hidden=!(n?.solution_kind==='return_refund'&&['customer_accepted','closed'].includes(n?.stage));
+ refundContext=null;
+ if(pane.hidden||!selected)return;
+ const [review,context]=await Promise.all([db.rpc('admin_get_aftersales_refund_review',{p_case_id:selected.case_id}),db.rpc('admin_get_aftersales_refund_context',{p_case_id:selected.case_id})]);
+ if(review.error||context.error){$('#aftersalesRefundReviewStatus').textContent=review.error?.message||context.error?.message;return;}
+ refundContext=context.data;
+ const wallet=refundContext?.payment_method==='wallet',amount=Number(refundContext?.approved_amount_kes||0);
+ Array.from(refundForm.elements.action.options).forEach(o=>{if(o.value==='record_wallet_refund')o.disabled=!wallet;else if(o.value==='record_payment_paid')o.disabled=wallet;});
+ refundForm.elements.verifiedAmount.value=amount?amount.toFixed(2):'';
+ const held=Number(refundContext?.voucher_used_kes||0)>0||['points','lipa_pole_pole','weekend_savings'].includes(refundContext?.payment_method);
+ $('#aftersalesRefundReviewStatus').textContent='Current refund control status: '+(review.data?.status||'Awaiting physical return and inspection')+' · Original payment '+(refundContext?.payment_method||'unknown')+' · Approved KSh '+amount.toFixed(2)+' · Seller recovery if applicable KSh '+Number(refundContext?.seller_recovery_kes||0).toFixed(2)+(held?' · Mixed voucher/instalment refund needs source-specific reconciliation; no automatic cash conversion.':'');
+ refundForm.querySelector('button[type=submit]').disabled=review.data?.status==='paid'||(n.stage==='closed');
+ syncRefundFields();
+}
+refundForm.addEventListener('submit',async event=>{
  event.preventDefault();if(!selected)return;
- const form=event.currentTarget;
- const {data,error}=await db.rpc('admin_aftersales_refund_action',{p_case_id:selected.case_id,p_action:form.elements.action.value,
- p_note:form.elements.note.value.trim()||null,p_reference:form.elements.reference.value.trim()||null});
- $('#aftersalesRefundActionStatus').textContent=error?error.message:'Recorded: '+data.status+'. No payment was initiated by LEOGO.';
- if(!error)await loadRefundReview();
+ const f=event.currentTarget,action=f.elements.action.value,isFinal=['record_payment_paid','record_wallet_refund'].includes(action);
+ let note=f.elements.note.value.trim();
+ if(isFinal){
+  const amount=Number(f.elements.verifiedAmount.value);
+  if(!refundContext||amount<=0||amount!==Number(refundContext.approved_amount_kes)||!f.elements.recipientVerified.checked||!f.elements.settlementReviewed.checked||!f.elements.responsibility.value||f.elements.reference.value.trim().length<6){
+    $('#aftersalesRefundActionStatus').textContent='Verify the exact refund amount, recipient, settlement responsibility and official reference.';return;
+  }
+  const wording=action==='record_wallet_refund'?'Credit KSh '+amount.toFixed(2)+' to the original customer LEOGO wallet? This creates a wallet ledger credit, not an external transfer.':'Confirm KSh '+amount.toFixed(2)+' was already paid to the verified customer? This records the transfer; it does not send money.';
+  if(!window.confirm(wording))return;
+  note=['Refund verified amount (KSh): '+amount.toFixed(2),'Refund recipient verified: yes','Refund settlement reviewed: yes','Seller refund responsibility: '+f.elements.responsibility.value,note].filter(Boolean).join('\n').slice(0,2000);
+ }
+ const button=f.querySelector('button[type=submit]');button.disabled=true;
+ const {data,error}=await db.rpc('admin_aftersales_refund_action',{p_case_id:selected.case_id,p_action:action,p_note:note||null,p_reference:f.elements.reference.value.trim()||null});
+ button.disabled=false;
+ $('#aftersalesRefundActionStatus').textContent=error?error.message:'Recorded: '+data.status+(data.refund_method==='wallet'?'. Wallet credit recorded.':'. No external payment was initiated.');
+ if(!error){await refreshNegotiations();await loadRefundReview();}
 });
 function renderNegotiation(){
 const n=activeRecord();

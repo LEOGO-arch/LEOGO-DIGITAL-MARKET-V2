@@ -147,7 +147,7 @@ if(shipping){
   destination.style.cssText='background:#f4f7fc;border:1px solid #dbe4ef;border-radius:10px;padding:12px;margin:10px 0';
   destination.textContent='Loading LEOGO Admin-assigned transport payment account…';wrap.append(destination);
   try{
-   const result=await window.leogoPayments?.getDestination('transport_payments',{force:true});
+   const result=await db.rpc('customer_get_aftersales_fee_destination',{p_case_id:n.case_id,p_kind:'aftersales_return_shipping'});
    const d=result?.data;
    if(!d||result?.error){destination.textContent='LEOGO return-shipping payment account is not available. Contact Customer Care before paying.';}
    else{
@@ -245,7 +245,14 @@ async function loadCustomerExchange(){
     reference.value=item.delivery_payment_reference||'';reference.placeholder='Paste M-Pesa/bank payment reference';
     const button=document.createElement('button');button.type='submit';button.textContent='Submit Shipping Payment Reference';
     const feedback=document.createElement('p');feedback.setAttribute('role','status');
-    form.append(reference,button,feedback);
+    const destination=document.createElement('p');destination.textContent='Loading official exchange payment account…';
+    form.append(destination,reference,button,feedback);
+    try{
+      const account=await db.rpc('customer_get_aftersales_fee_destination',{p_case_id:item.case_id,p_kind:'aftersales_exchange_delivery'});
+      const d=account.data,number=window.leogoPayments?.paymentNumber(d)||'';
+      destination.textContent=d&&number?'Pay only to LEOGO '+(window.leogoPayments?.typeLabel(d)||'receiving account')+': '+number: 'Official receiving account unavailable; contact LEOGO before paying.';
+      if(!d||!number)button.disabled=true;
+    }catch(_){destination.textContent='Official receiving account unavailable; contact LEOGO before paying.';button.disabled=true;}
     form.onsubmit=async e=>{
      e.preventDefault();button.disabled=true;
      const submitted=await db.rpc('customer_aftersales_exchange_submit_delivery_payment',{p_shipment_id:item.id,p_reference:reference.value.trim()});

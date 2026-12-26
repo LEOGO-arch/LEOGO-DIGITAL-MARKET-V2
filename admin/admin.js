@@ -6025,8 +6025,9 @@
       '<tr><td><b>'+escapeHtml(row.return_reference)+'</b>'+(row.original_order_reference?'<br><small>Original '+escapeHtml(row.original_order_reference)+'</small>':'')+'</td>'+
       '<td>'+escapeHtml(row.station_name)+'</td><td>'+escapeHtml(row.customer_name)+'<br><small>'+escapeHtml(row.customer_phone)+'</small></td>'+
       '<td>'+escapeHtml(row.item_description)+'<br><small>'+escapeHtml(row.return_reason)+'</small></td>'+
-      '<td><select data-pickup-return-status="'+row.id+'">'+statuses.map(s=>'<option value="'+s+'" '+(s===row.status?'selected':'')+'>'+escapeHtml(s.replaceAll('_',' '))+'</option>').join('')+'</select></td>'+
-      '<td><button data-pickup-return="'+row.id+'">Save</button></td></tr>'
+      (row.aftersales_case_id||String(row.return_reference||'').startsWith('AFR-')
+        ? '<td><span class="status-chip">'+escapeHtml(String(row.status||'').replaceAll('_',' '))+'</span></td><td>Use Aftersales Return Operations</td>'
+        : '<td><select data-pickup-return-status="'+row.id+'">'+statuses.map(s=>'<option value="'+s+'" '+(s===row.status?'selected':'')+'>'+escapeHtml(s.replaceAll('_',' '))+'</option>').join('')+'</select></td><td><button data-pickup-return="'+row.id+'">Save</button></td>')+'</tr>'
     ).join(''):'<tr><td colspan="6">No Pickup Station return parcels yet.</td></tr>';
     $$('[data-pickup-return]').forEach(button=>button.addEventListener('click',()=>updatePickupReturnStatus(button)));
   };
