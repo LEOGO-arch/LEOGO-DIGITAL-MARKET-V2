@@ -3053,9 +3053,10 @@
       <td><small class="order-payment-proof">${escapeHtml(o.payment_message||'No payment message')}</small></td>
       <td class="settlement-admin-actions admin-order-row-actions">
         <button type="button" data-open-marketplace-order="${escapeHtml(o.id)}">${o.cod_fee_status==='submitted'?'Review COD Fee':'View Order'}</button>
-        ${o.payment_status==='submitted' && adminHas('orders.payment_verify')
+        ${adminHas('orders.payment_verify') && o.payment_status==='submitted'
           ? '<button type="button" data-order-payment="paid" data-order-id="'+escapeHtml(o.id)+'">Verify Paid</button><button type="button" class="danger" data-order-payment="reject" data-order-id="'+escapeHtml(o.id)+'">Reject</button>'
-          : ''}
+          : adminHas('orders.payment_verify')&&o.payment_method==='cod'&&o.payment_status==='cod_paid'&&o.order_status==='delivered'
+            ? '<button type="button" data-order-payment="paid" data-order-id="'+escapeHtml(o.id)+'">Reconcile COD</button>' : ''}
       </td>
     </tr>`).join(''):'<tr><td colspan="7">No marketplace orders match the current filters.</td></tr>';
 
@@ -4059,7 +4060,8 @@
       : '';
     const paymentActions=order.payment_status==='submitted' && adminHas('orders.payment_verify')
       ? '<div class="admin-order-payment-actions"><button type="button" data-detail-payment="paid">Verify Paid</button><button type="button" class="danger" data-detail-payment="reject">Reject Payment</button></div>'
-      : '';
+      : adminHas('orders.payment_verify')&&order.payment_method==='cod'&&order.payment_status==='cod_paid'&&order.order_status==='delivered'
+        ? '<div class="admin-order-payment-actions"><p>Rider or Pickup Station confirmed collection. Independently reconcile the remaining COD funds before Seller settlement.</p><button type="button" data-detail-payment="paid">Reconcile COD Collected</button></div>' : '';
 
     $('#adminOrderPaymentDetail').innerHTML=
       '<div class="admin-order-info-row"><small>Payment method</small><strong>'+escapeHtml(String(order.payment_method||'').replaceAll('_',' '))+'</strong></div>'+
@@ -7135,7 +7137,7 @@
     const amount = Number($('#adminSettlementAmount').value);
     const reference = $('#adminSettlementReference').value.trim();
     const label = partnerType === 'seller' ? 'Seller' : partnerType === 'service_provider' ? 'Service Provider' : 'Transport Provider';
-    if (!partnerId || !accountId || !amount || amount <= 0 || reference.length < 3) {
+    if (!partnerId || !accountId || !amount || amount <= 0 || reference.length < (partnerType==='seller'?6:3)) {
       setFormStatus($('#adminSettlementStatus'),'Choose a Partner, approved settlement account, amount and payment reference.','error');
       return;
     }

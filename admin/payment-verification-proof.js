@@ -27,7 +27,7 @@
   };
 
   let pendingForm = Promise.resolve();
-  const captureEvidence = (strictEvidence=false) => new Promise(resolve => {
+  const captureEvidence = (strictEvidence=false, details=null) => new Promise(resolve => {
     const overlay = document.createElement('div');
     overlay.id = 'leogoPaymentNoticeOverlay';
     overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483600;background:rgba(8,18,37,.75);display:flex;align-items:center;justify-content:center;padding:18px;overflow:auto';
@@ -42,10 +42,17 @@
       '<label style="display:grid;gap:5px">Transaction reference (if available)<input name="reference" type="text" maxlength="41" placeholder="e.g. ABC1234567" autocomplete="off" style="width:100%;padding:10px;border:1px solid #aab4c5;border-radius:8px"></label>' +
       '<label style="display:grid;gap:5px">Transaction time — EAT (if reference unavailable)<input name="time" type="datetime-local" style="width:100%;padding:10px;border:1px solid #aab4c5;border-radius:8px"></label>' +
       (strictEvidence?'<p style="margin:0;font-size:14px">Confirm the exact official reference matches the customer submission, actual amount received, and recipient account. Do not rely on a forwarded message.</p><label style="display:grid;gap:5px">Verified amount received (KSh)<input name="receivedAmount" type="number" min="0.01" step="0.01" max="1000000" required></label><label><input name="recipientVerified" type="checkbox" required> I independently verified the receiving account and actual payment.</label>':'') +
+      (details?'<p data-marketplace-expected style="margin:0;font-size:14px"></p>':'') +
+      (details?.destination?.legacy?'<label><input name="legacyRecipientVerified" type="checkbox" required> I checked the original receiving account for this historical order, not just the current assignment.</label>':'') +
       '<p role="alert" data-error style="margin:0;color:#b42318;font-size:13px" hidden></p>' +
       '<div style="display:flex;justify-content:flex-end;gap:10px"><button type="button" data-cancel style="padding:10px 14px">Cancel</button><button type="submit" style="padding:10px 16px;background:#123b79;color:white;border:0;border-radius:8px;font-weight:700">Record &amp; continue</button></div>';
     overlay.append(card);
     document.body.append(overlay);
+    if(details){
+      const d=details.destination||{};
+      const destination=[d.display_name,d.account_type==='mpesa_till'?'Till '+(d.till_number||''):d.account_type==='mpesa_paybill'?'Paybill '+(d.paybill_number||'')+' · account '+(d.account_number||''):[d.bank_name,d.account_number,d.account_name].filter(Boolean).join(' · ')].filter(Boolean).join(' · ');
+      card.querySelector('[data-marketplace-expected]').textContent='Expected official payment: KSh '+Number(details.amount_kes).toFixed(2)+' · '+destination+(details.requires_customer_match?(details.submitted_reference?' · Submitted code: '+details.submitted_reference:' · Customer must correct the missing or invalid payment code.'):' · Reconcile COD funds collected at handover.');
+    }
     const reference = card.elements.reference;
     if(strictEvidence)reference.required=true;
     const time = card.elements.time;
@@ -75,10 +82,14 @@
       if(strictEvidence&&(!ref||!Number.isFinite(amount)||amount<=0||!card.elements.recipientVerified.checked)){
         error.hidden=false;error.textContent='Record the official reference, exact received amount and verified recipient.';return;
       }
+      if(details&&(amount!==Number(details.amount_kes)||(details.requires_customer_match&&ref!==details.submitted_reference)||!details.destination||(details.destination.legacy&&!card.elements.legacyRecipientVerified?.checked))){
+        error.hidden=false;error.textContent='Match the official receiving account, exact amount and submitted reference. If the customer reference is missing or wrong, request a correction.';return;
+      }
       finish([
         ref ? 'Payment notification reference: ' + ref : '',
         strictEvidence?'Verified received amount (KSh): '+amount.toFixed(2):'',
         strictEvidence?'Payment recipient verified: yes':'',
+        details?.destination?.legacy?'Original receiving account verified: yes':'',
         dateTime ? 'Payment notification time (EAT): ' + dateTime.replace('T',' ') : ''
       ].filter(Boolean).join('\n'));
     });
@@ -88,8 +99,18 @@
   // Reusable by isolated Admin modules using their own authenticated client.
   window.leogoRequirePaymentNotification = (rpcName, args, originalRpc, options) => {
     if (!positive[rpcName]?.(args || {})) return originalRpc(rpcName,args,options);
-    const strictEvidence=rpcName==='review_wallet_deposit'||rpcName==='admin_review_wallet_loan_repayment'||rpcName==='admin_review_vacant_house_viewing_payment'||(rpcName==='admin_review_approval'&&args?.p_kind==='wallet_deposit');
-    const request = pendingForm.then(() => captureEvidence(strictEvidence));
+    const marketplaceKind=rpcName==='admin_verify_marketplace_order_payment'?'marketplace_order':rpcName==='admin_review_cod_delivery_fee'?'cod_upfront':null;
+    const strictEvidence=Boolean(marketplaceKind)||rpcName==='review_wallet_deposit'||rpcName==='admin_review_wallet_loan_repayment'||rpcName==='admin_review_vacant_house_viewing_payment'||(rpcName==='admin_review_approval'&&args?.p_kind==='wallet_deposit');
+    const request = pendingForm.then(async() => {
+      let details=null;
+      if(marketplaceKind){
+        const result=await originalRpc('admin_get_marketplace_payment_review',{p_order_id:args.p_order_id,p_kind:marketplaceKind});
+        if(result.error)throw new Error(result.error.message||'Could not load order payment details');
+        details=result.data;
+        if(!details?.destination||!Number.isFinite(Number(details.amount_kes))||Number(details.amount_kes)<=0)throw new Error('Official order payment account or expected amount is unavailable. Reconcile before approving.');
+      }
+      return captureEvidence(strictEvidence,details);
+    });
     pendingForm = request.then(() => undefined, () => undefined);
     return request.then(evidence => {
       if (!evidence) return { data:null, error:{ message:'Payment verification cancelled — no notification evidence was saved.' } };
@@ -98,7 +119,7 @@
         : 'p_notes';
       const oldNotes = String(args?.[notesKey] || '').trim().slice(0,strictEvidence?Math.max(0,499-evidence.length):10000);
       return originalRpc(rpcName, { ...args, [notesKey]: evidence + (oldNotes ? '\n' + oldNotes : '') }, options);
-    });
+    }).catch(error=>({data:null,error:{message:error?.message||'Payment verification could not be prepared safely.'}}));
   };
 
   const originalRpc = db.rpc.bind(db);

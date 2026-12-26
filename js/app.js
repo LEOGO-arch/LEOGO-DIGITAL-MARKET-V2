@@ -2015,6 +2015,23 @@
   const walletCheckoutStatus = document.getElementById('walletCheckoutStatus');
   let walletCheckoutReady = false;
   let walletCheckoutRequestId = null;
+  let marketplaceCheckoutRequest = null;
+  async function getMarketplaceCheckoutRequest(args) {
+    if(!globalThis.crypto?.randomUUID||!globalThis.crypto?.subtle) throw new Error('Secure checkout unavailable. Try an updated browser.');
+    const user=window.leogoAuth?.getUser?.()||(await window.leogoAuth.client.auth.getSession()).data?.session?.user;
+    if(!user?.id)throw new Error('Sign in before placing an order.');
+    const digest=await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(args)));
+    const key='leogo-order-request:'+user.id+':'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+    let id=null;
+    try{id=sessionStorage.getItem(key);}catch(_){}
+    if(!id&&marketplaceCheckoutRequest?.key===key)id=marketplaceCheckoutRequest.id;
+    if(!id){id=globalThis.crypto.randomUUID();try{sessionStorage.setItem(key,id);}catch(_){}}
+    marketplaceCheckoutRequest={key,id};
+    return id;
+  }
+  function clearMarketplaceCheckoutRequest(){
+    if(marketplaceCheckoutRequest){try{sessionStorage.removeItem(marketplaceCheckoutRequest.key);}catch(_){}marketplaceCheckoutRequest=null;}
+  }
   const checkoutWalletRewards = document.getElementById('checkoutWalletRewards');
   const paymentRuleNotice = checkoutPaymentStep?.querySelector('[data-admin-managed="cod-payment-rules"]');
   const paymentOrderSummary = checkoutPaymentStep?.querySelector('.payment-order-summary');
@@ -2639,6 +2656,12 @@
         walletCheckoutRequestId=globalThis.crypto?.randomUUID?.()||null;
         if(!walletCheckoutRequestId)throw new Error('Secure checkout request identifier unavailable. Try an updated browser.');
       }
+      const marketplaceArgs=(!healthCheckout&&!walletPayment)?{
+        ...commonOrderArgs,
+        p_items:testCart.map(item=>({product_id:item.productId,variant_id:item.variantId||null,quantity:item.quantity})),
+        p_use_reward_points:usePoints
+      }:null;
+      if(marketplaceArgs)marketplaceArgs.p_client_request_id=await getMarketplaceCheckoutRequest(marketplaceArgs);
       const orderRequest=walletPayment
         ? await window.leogoAuth.client.rpc('customer_create_marketplace_wallet_order',{
             p_items:testCart.map(item=>({product_id:item.productId,variant_id:item.variantId||null,quantity:item.quantity})),
@@ -2663,15 +2686,12 @@
               ...(index===0&&uploadedPrescriptionPath?{prescription_path:uploadedPrescriptionPath,prescription_review_id:approvedRxReviewId}:{})
             }))
           })
-        : await window.leogoAuth.client.rpc('customer_create_marketplace_order_v2',{
-            ...commonOrderArgs,
-            p_items:testCart.map(item=>({product_id:item.productId,variant_id:item.variantId||null,quantity:item.quantity})),
-            p_use_reward_points:usePoints
-          });
+        : await window.leogoAuth.client.rpc('customer_create_marketplace_order_v3',marketplaceArgs);
       const {data,error}=orderRequest;
       if (error) throw error;
 
       if(walletPayment && data?.ok!==true)throw new Error('Wallet payment confirmation was not received. Please retry with the same cart.');
+      if(marketplaceArgs&&!data?.order_id)throw new Error('Order confirmation was not received. Retry with the same cart and payment details.');
       previewOrderReference = data?.order_reference || (walletPayment?String(data?.order_id||''):'');
       createdOrderReference.textContent = previewOrderReference;
 
@@ -2703,13 +2723,15 @@
           const feeNode=document.getElementById('codFeeCreatedAmount');
           if(feeNode)feeNode.textContent='Pay '+deliveryMoney(feeAdvance)+' service and delivery fees before your rider can be assigned. Remaining '+deliveryMoney(handoverDue)+' is collected at handover.';
           const destinationNode=document.getElementById('codFeeCreatedDestination');
-          const destinationNumber=window.leogoPayments?.paymentNumber(marketplacePaymentDestination)||'';
+          const orderDestination=data?.payment_destination||marketplacePaymentDestination;
+          const destinationNumber=window.leogoPayments?.paymentNumber(orderDestination)||'';
           if(destinationNode)destinationNode.textContent=destinationNumber
-            ? 'LEOGO '+(window.leogoPayments?.typeLabel(marketplacePaymentDestination)||'payment account')+': '+destinationNumber+' — use the Admin-assigned details only.'
+            ? 'LEOGO '+(window.leogoPayments?.typeLabel(orderDestination)||'payment account')+': '+destinationNumber+' — use the Admin-assigned details only.'
             : 'Ask LEOGO Customer Care for the current order-payment Till or Paybill before paying.';
         }
       }
       if(walletPayment)walletCheckoutRequestId=null;
+      if(marketplaceArgs)clearMarketplaceCheckoutRequest();
       testCart = [];
       saveTestCart();
       if(healthPrescriptionFile)healthPrescriptionFile.value='';
@@ -2736,6 +2758,23 @@
 
   // Both the immediate order confirmation and My Activity submit through the same
   // customer-owned RPC. A reference never marks the fee verified by itself.
+  document.addEventListener('submit',async(event)=>{
+    const form=event.target?.closest?.('form[data-marketplace-payment-correction]');
+    if(!form)return;
+    event.preventDefault();
+    const feedback=form.querySelector('[data-payment-correction-feedback]');
+    const button=form.querySelector('button[type="submit"]');
+    const reference=form.elements.payment_reference.value.trim();
+    if(!reference||button.disabled)return;
+    button.disabled=true;feedback.textContent='Submitting corrected reference…';
+    try{
+      const {error}=await window.leogoAuth.client.rpc('customer_resubmit_marketplace_payment',{p_order_id:form.dataset.orderId,p_payment_message:reference});
+      if(error)throw error;
+      feedback.textContent='Corrected reference submitted. Awaiting verification.';
+      await loadCustomerMarketplaceOrders();
+    }catch(error){feedback.textContent=error?.message||'Correction could not be submitted. Try again.';}
+    finally{button.disabled=false;}
+  });
   document.addEventListener('submit',async (event)=>{
     const form=event.target?.closest?.('form[data-cod-fee-form]');
     if(!form)return;
@@ -5051,8 +5090,9 @@
       const completed=order.order_status==='delivered';
       const fee=order.order_source==='health_medicine'?null:order.cod_delivery_fee;
       const feeStatus=fee?.status||'not_required';
-      const codAccountNumber=window.leogoPayments?.paymentNumber(marketplacePaymentDestination)||'';
-      const codAccountType=window.leogoPayments?.typeLabel(marketplacePaymentDestination)||'LEOGO order account';
+      const orderDestination=order.marketplace_payment_destination||marketplacePaymentDestination;
+      const codAccountNumber=window.leogoPayments?.paymentNumber(orderDestination)||'';
+      const codAccountType=window.leogoPayments?.typeLabel(orderDestination)||'LEOGO order account';
       const codAccountInfo=codAccountNumber
         ? '<p>Pay to '+receiptEscape(codAccountType)+': <strong>'+receiptEscape(codAccountNumber)+'</strong>. Use only this Admin-assigned account.</p>'
         : '<p>Ask LEOGO Customer Care for the official order-payment Till or Paybill before sending money.</p>';
@@ -5067,6 +5107,8 @@
           : feeStatus==='verified'
             ? '<div class="cod-fee-activity-status">✓ COD service and delivery fees verified — dispatch permitted when Seller is ready.</div>'
             : '';
+      const paymentCorrectionForm=order.order_source!=='health_medicine'&&['till','paybill'].includes(order.payment_method)&&['submitted','rejected'].includes(order.payment_status)&&['placed','processing'].includes(order.order_status)
+        ? '<form class="cod-fee-activity-form" data-marketplace-payment-correction data-order-id="'+receiptEscape(order.id)+'"><strong>'+ (order.payment_status==='rejected'?'Correct rejected payment proof':'Correct submitted payment proof')+'</strong><p>Use the reference from your original payment. Do not pay again just to correct a reference.</p><label>Official payment reference or confirmation<textarea name="payment_reference" rows="2" minlength="6" maxlength="600" required></textarea></label><button type="submit">Submit corrected reference</button><p data-payment-correction-feedback role="status"></p></form>':'';
       const healthOrder=order.order_source==='health_medicine';
       const canConfirmHealth=healthOrder&&order.order_status==='handed_to_leogo'&&order.health_dispatch_state==='proof_recorded'&&['verified_paid','cod_paid'].includes(order.payment_status);
       const canCancelHealth=healthOrder&&['placed','accepted','preparing','ready_for_handover'].includes(order.order_status)&&!order.health_cancel_requested_at&&order.health_dispatch_state==='not_dispatched';
@@ -5082,7 +5124,7 @@
         '<div class="customer-order-compact-actions">'+actionButtons+'</div>'+healthDetails+
         '<div class="customer-order-expanded" data-order-expanded hidden>'+
           '<div class="customer-order-expanded-head"><span>ORDER DETAILS & UPDATES</span><small>'+customerOrderHistory(order).length+' updates</small></div>'+
-          '<ul>'+items+'</ul>'+feeForm+customerPointsOrderSummaryHtml(order)+'<div class="customer-order-sellers">'+sellers+'</div>'+rider+
+          '<ul>'+items+'</ul>'+feeForm+paymentCorrectionForm+customerPointsOrderSummaryHtml(order)+'<div class="customer-order-sellers">'+sellers+'</div>'+rider+
           '<div class="customer-order-history-wrap"><div class="customer-order-history-title"><span>ORDER HISTORY</span><strong>'+customerOrderHistory(order).length+' updates</strong></div>'+customerOrderTimelineHtml(order,false)+'</div>'+
           (completed&&order.order_source!=='health_medicine' ? customerReviewBoxHtml(order) : '')+
         '</div>'+
@@ -5110,10 +5152,11 @@
         return;
       }
 
-      const [marketResult,healthResult,codFeeResult]=await Promise.all([
+      const [marketResult,healthResult,codFeeResult,destinationsResult]=await Promise.all([
         client.rpc('customer_list_marketplace_orders_v3'),
         client.rpc('customer_list_health_medicine_orders'),
-        codFeeStatusRpcUnavailable?Promise.resolve({data:[],error:null}):client.rpc('customer_list_cod_delivery_fee_status')
+        codFeeStatusRpcUnavailable?Promise.resolve({data:[],error:null}):client.rpc('customer_list_cod_delivery_fee_status'),
+        Promise.resolve(client.rpc('customer_list_marketplace_payment_destinations')).catch(()=>({data:[],error:true}))
       ]);
       if(codFeeResult.error && (codFeeResult.error.code==='PGRST202'||codFeeResult.error.status===404))codFeeStatusRpcUnavailable=true;
       const error=marketResult.error||healthResult.error;
@@ -5136,9 +5179,11 @@
         const {data:feeAccount}=await window.leogoPayments.getDestination('marketplace_orders');
         marketplacePaymentDestination=feeAccount||null;
       }
+      const paymentDestinations=new Map((Array.isArray(destinationsResult.data)?destinationsResult.data:[]).map(d=>[d.order_id,d.destination]));
       const marketRows=(Array.isArray(marketResult.data)?marketResult.data:[]).map((row)=>({
         ...row,order_source:row.order_source||'marketplace',
-        cod_delivery_fee:feeStates.get(row.id)||null
+        cod_delivery_fee:feeStates.get(row.id)||null,
+        marketplace_payment_destination:paymentDestinations.get(row.id)||null
       }));
       const healthRows=(Array.isArray(healthResult.data)?healthResult.data:[]).map((row)=>({
         ...row,
