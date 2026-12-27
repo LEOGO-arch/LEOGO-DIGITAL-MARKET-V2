@@ -14,7 +14,7 @@ const root=path.join(__dirname,'..');
    window.plans=[{id:'plan-a',cadence:'weekly',weekend_shopping_cycles:[{id:'cycle-a',cycle_no:1,delivery_date:'2027-01-02',status:'funding'},{id:'cycle-b',cycle_no:2,delivery_date:'2027-01-09',status:'funding'}]}];
    window.surplus=[];
    const client={auth:{getSession:async()=>({data:{session:{user:{id:'qa'}}}})},from:()=>({select(){return this},order(){return this},limit:async()=>({data:window.plans})}),
-    rpc:async(name,args)=>{window.calls.push({name,args});if(name==='customer_refresh_weekend_price')return args.p_cycle_id==='cycle-a'?{data:window.quote}:{data:{...window.quote,cycle_id:'cycle-b',revision:'rev-b',verified_paid_kes:0,amount_due_kes:3000,claimable_kes:3000}};if(name==='customer_weekend_surplus_status')return {data:window.surplus};if(name==='customer_weekend_reminders')return {data:[]};return {data:{ok:true}};}};
+    rpc:async(name,args)=>{window.calls.push({name,args});if(name==='customer_refresh_weekend_price')return args.p_cycle_id==='cycle-a'?{data:window.quote}:{data:{...window.quote,cycle_id:'cycle-b',revision:'rev-b',status:'funding',verified_paid_kes:0,amount_due_kes:3000,claimable_kes:3000,surplus_kes:0}};if(name==='customer_weekend_surplus_status')return {data:window.surplus};if(name==='customer_weekend_reminders')return {data:[]};return {data:{ok:true}};}};
    window.supabase={createClient:()=>client};
   });
   await page.addScriptTag({path:path.join(root,'js/weekend-shopping-staging.js')});
@@ -31,7 +31,7 @@ const root=path.join(__dirname,'..');
   assert.equal(submitted.p_quote_revision,'rev2');assert.equal(submitted.p_amount,1700);
   await page.evaluate(()=>{window.quote={...window.quote,revision:'rev3',items_total_kes:2600,amount_due_kes:2800,claimable_kes:0,verified_paid_kes:3000,surplus_kes:200,status:'release_ready'};});
   await page.getByText('Refresh current prices',{exact:true}).click();
-  await page.getByText('Checkout at current price',{exact:true}).waitFor();
+  await page.locator('[data-weekend-release=cycle-a]').waitFor();
   assert.match(await page.locator('#weekendStagePlans').textContent(),/Potential surplus after checkout: KSh 200\.00/);
   assert.equal(await page.locator('[data-weekend-payment=cycle-a]').count(),0);
   await page.locator('[data-weekend-release=cycle-a]').click();
