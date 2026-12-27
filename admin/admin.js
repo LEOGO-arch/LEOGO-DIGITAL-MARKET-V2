@@ -7,19 +7,49 @@
   const STAFF_PORTAL_URL = 'https://leogo-arch.github.io/LEOGO-DIGITAL-MARKET-V2/staff/';
   const ADMIN_RECOVERY_URL = 'https://leogo-arch.github.io/LEOGO-DIGITAL-MARKET-V2/admin/recover.html';
   const supabaseFactory = window.supabase?.createClient;
-  const STAFF_AUTH_STORAGE_KEY = 'leogo-staff-auth-v2';
+  // Admin credentials must never be loaded from the shared, persistent Staff
+  // storage. Keep the SDK session in this tab only, with refresh/route stability.
+  const ADMIN_AUTH_STORAGE_KEY = 'leogo-admin-window-auth-v1';
+  const adminAuthStorage = (() => {
+    try {
+      const storage = window.sessionStorage;
+      storage.getItem(ADMIN_AUTH_STORAGE_KEY); // probe access before selecting the adapter
+      // A new navigation (including an opener-cloned tab or a restored tab
+      // reported as a fresh navigation) must not inherit an earlier login.
+      // Normal reloads keep the session, so ongoing Admin work is not interrupted.
+      const navigation = window.performance?.getEntriesByType?.('navigation')?.[0];
+      if (navigation?.type !== 'reload') {
+        for (const suffix of ['', '-user', '-code-verifier']) {
+          storage.removeItem(ADMIN_AUTH_STORAGE_KEY + suffix);
+        }
+      }
+      // Explicit adapter, never the SDK's default localStorage fallback.
+      return {
+        getItem: key => storage.getItem(key),
+        setItem: (key, value) => storage.setItem(key, value),
+        removeItem: key => storage.removeItem(key)
+      };
+    } catch (_) {
+      // Storage might be disabled by browser policy. Keep any session in
+      // memory only in that case; never fall back to persistent storage.
+      const values = new Map();
+      return {
+        getItem: key => values.get(key) ?? null,
+        setItem: (key, value) => { values.set(key, value); },
+        removeItem: key => { values.delete(key); }
+      };
+    }
+  })();
   const db = supabaseFactory ? supabaseFactory(PROJECT_URL, PUBLISHABLE_KEY, {
     auth: {
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: false,
-      storageKey: STAFF_AUTH_STORAGE_KEY
+      storageKey: ADMIN_AUTH_STORAGE_KEY,
+      storage: adminAuthStorage
     }
   }) : null;
-  // Admin/Staff authentication is deliberately isolated from Customer/Partner authentication.
-  // This prevents a Partner login in another tab from replacing the active Admin JWT.
   window.leogoAdminDb = db;
-  window.leogoStaffAuthStorageKey = STAFF_AUTH_STORAGE_KEY;
 
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => root ? Array.from(root.querySelectorAll(selector)) : [];
