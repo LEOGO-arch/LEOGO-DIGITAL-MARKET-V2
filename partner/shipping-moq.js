@@ -21,7 +21,6 @@ let products=[];
 let campaigns=[];
 let deliveryRates=null;
 let deliveryEtaSettings=null;
-let pendingProductExtensionSave=null;
 let activeEditingProduct=null;
 
 function loadStyle(){
@@ -207,13 +206,13 @@ function ensureProductFields(){
     '</article>'+
 
     '<article class="product-mode-card group" data-mode-card="group">'+
-      '<label class="product-mode-switch"><input id="productGroupEnabled" type="checkbox"><span><b>Group / Global Orders (optional)</b><small>Only turn this on when customers should combine quantities and pay during a campaign window.</small></span></label>'+
+      '<label class="product-mode-switch"><input id="productGroupEnabled" type="checkbox"><span><b>Group / Global Orders (optional)</b><small>One clearly identified item per campaign. The product and Group Order each need Admin approval before customers can join.</small></span></label>'+
       '<div id="groupCampaignFields" class="product-mode-fields group-campaign-fields" hidden>'+
         '<div id="groupTermsLockNote" class="group-terms-lock-note" hidden></div>'+
         '<div class="shipping-form-grid">'+
           '<label>Payment starts<input id="groupOpening" type="datetime-local"></label>'+
           '<label>Payment ends<input id="groupClosing" type="datetime-local"></label>'+
-          '<label>Group customer price per unit (KSh)<input id="groupUnitPrice" type="number" min="0" step="0.01"></label>'+
+          '<label>Group customer price per unit (KSh)<input id="groupUnitPrice" type="number" min="0.01" step="0.01"></label>'+
           '<label>Stop taking new orders<select id="groupClosePolicy"><option value="deadline">At payment end date</option><option value="moq">Immediately when MOQ is reached</option></select></label>'+
           '<label>Expected dispatch date <small>(optional now)</small><input id="groupDispatchDate" type="date"></label>'+
           '<label>Estimated delivery period (calendar days)<input id="groupDeliveryDays" type="number" min="1" max="365" step="1" placeholder="e.g. 25"></label>'+ 
@@ -263,7 +262,7 @@ function setGroupTermsLocked(campaign){
   if(lockNote){
     lockNote.hidden=!locked;
     lockNote.textContent=locked
-      ? 'Customers have already joined this campaign. MOQ, price and payment dates are locked to protect customer commitments. LEOGO Admin must close/cancel the campaign if it should stop.'
+      ? 'Customers have already joined this campaign. The purchased item, price, MOQ and shipping terms are locked. Update permitted dispatch details from Group Orders or contact LEOGO Admin.'
       : '';
   }
 
@@ -371,11 +370,15 @@ function validateSettings(){
   }
 
   if(group){
+    if(Number(activeCampaign(activeEditingProduct)?.participant_count||0)>0)throw new Error('Customers have already joined this campaign. The purchased item is locked; use Group Orders.');
+    if($('#productHasVariants')?.checked)throw new Error('Group Orders require one clearly identified item. Turn off variants for this item or save each variant as its own product.');
     if(!moq)throw new Error('Enable MOQ before sending this product to Group / Global Orders.');
+    if(!Number.isInteger(numberValue('productMoqMinimum'))||(numberValue('productMoqMaximum')!=null&&!Number.isInteger(numberValue('productMoqMaximum'))))throw new Error('Group Order MOQ and maximum quantity must be whole units.');
     if(!textValue('groupOpening')||!textValue('groupClosing'))throw new Error('Set the Group Order payment start and end date/time.');
     if(new Date(textValue('groupClosing')).getTime()<=new Date(textValue('groupOpening')).getTime())throw new Error('Group Order payment end must be after payment start.');
-    if(numberValue('groupUnitPrice')==null)throw new Error('Enter the Group Order customer price.');
-    if(!groupDeliveryDate(numberValue('groupDeliveryDays')) && !(activeCampaign(activeEditingProduct)&&!activeCampaign(activeEditingProduct).delivery_lead_days&&textValue('groupExpectedDeliveryDate')))throw new Error('Enter estimated delivery days (1–365) for this Group Order.');
+    if(new Date(textValue('groupClosing')).getTime()<=Date.now())throw new Error('Group Order payment closing time must be in the future.');
+    if(numberValue('groupUnitPrice')==null||numberValue('groupUnitPrice')<=0)throw new Error('Enter a positive Group Order customer price.');
+    if(!groupDeliveryDate(numberValue('groupDeliveryDays')))throw new Error('Enter estimated delivery days (1–365) for this Group Order.');
     if(numberValue('groupDeliveryDays')!=null && !groupDeliveryDate(numberValue('groupDeliveryDays')))throw new Error('Estimated delivery must be between 1 and 365 calendar days.');
     if(groupDeliveryDate(numberValue('groupDeliveryDays')))syncGroupDeliveryEstimate();
   }
@@ -455,76 +458,16 @@ async function loadProducts(){
   if(!durations.error){const byId=new Map((durations.data||[]).map(row=>[row.product_id,row]));products.forEach(product=>{product.delivery_duration=byId.get(product.id)||null;});}
 }
 
-async function saveForProduct(productId,pShipping,pCampaign){
-  const status=$('#productShippingStatus');
-  if(status)status.textContent='Saving Local / International / MOQ settings…';
-
-  const {data,error}=await client.rpc('seller_save_product_shipping',{
-    p_product_id:productId,
-    p_shipping:pShipping,
-    p_campaign:pCampaign
-  });
-
-  if(error){
-    if(status)status.textContent=error.message;
-    throw error;
-  }
-  const {error:durationError}=await client.rpc('seller_save_product_delivery_durations',{
-    p_product_id:productId,p_local_minutes:pShipping.local_available?pShipping.local_delivery_minutes:null,
-    p_international_minutes:pShipping.international_order_enabled?pShipping.international_delivery_minutes:null
-  });
-  if(durationError)throw new Error('Product saved, but delivery duration needs attention: '+durationError.message);
-
-  const {error:zoneError}=await client.rpc('seller_save_product_zone_durations',{
-    p_product_id:productId,p_zone_minutes:sellerZoneMinutes()
-  });
-  if(zoneError)throw new Error('Product saved, but zone timelines need attention: '+zoneError.message);
-
-  const previousCampaign=activeCampaign(activeEditingProduct);
-  const unchangedLockedLead=Number(previousCampaign?.participant_count||0)>0
-    && Number(previousCampaign?.delivery_lead_days)===Number(pCampaign?.delivery_lead_days);
-  if(pCampaign?.enabled && pCampaign.delivery_lead_days!=null && !unchangedLockedLead){
-    const {error:leadError}=await client.rpc('seller_set_group_delivery_lead_days',{p_product_id:productId,p_days:pCampaign.delivery_lead_days});
-    if(leadError)throw new Error('Product saved, but estimated delivery days were not saved: '+leadError.message);
-  }
-  if(status)status.textContent='Product selling, delivery and Group Order settings saved.';
-  await Promise.all([loadProducts(),loadCampaigns()]);
-  return data;
+function readSettingsForSave(){
+  // Snapshot once before any image upload. The core submit handler sends all fields
+  // in a single server transaction; there is no trailing asynchronous save.
+  const shipping=shippingPayload();
+  const campaign=campaignPayload();
+  const zoneMinutes=sellerZoneMinutes();
+  return {shipping,campaign,zoneMinutes};
 }
-
-function captureProductSettings(){
-  const form=$('#sellerProductForm')||$('#productForm');
-  if(!form)return;
-
-  form.addEventListener('submit',(event)=>{
-    try{
-      const shipping=shippingPayload();
-      const campaign=campaignPayload();
-      pendingProductExtensionSave={shipping,campaign};
-      const status=$('#productShippingStatus');
-      if(status)status.textContent='Settings checked. Saving product…';
-    }catch(error){
-      pendingProductExtensionSave=null;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      const status=$('#productShippingStatus');
-      if(status)status.textContent=error?.message||'Check the product selling and delivery settings.';
-    }
-  },true);
-
-  document.addEventListener('leogo:seller-product-saved',async(event)=>{
-    const productId=event?.detail?.productId;
-    const pending=pendingProductExtensionSave;
-    pendingProductExtensionSave=null;
-    if(!productId||!pending)return;
-
-    try{
-      await saveForProduct(productId,pending.shipping,pending.campaign);
-    }catch(error){
-      const status=$('#productShippingStatus');
-      if(status)status.textContent=error?.message||'Product saved, but its selling/delivery settings need attention.';
-    }
-  });
+async function refreshSavedProduct(){
+  await Promise.all([loadProducts(),loadCampaigns()]);
 }
 
 function applyProductExtension(product){
@@ -577,7 +520,7 @@ function applyProductExtension(product){
   const status=$('#productShippingStatus');
   if(status){
     status.textContent=campaign
-      ? 'Loaded this product with active Group Order '+(campaign.campaign_reference||'campaign')+'.'
+      ? 'Group Order '+(campaign.campaign_reference||'campaign')+' · Publication: '+String(campaign.group_approval_status||'pending').replaceAll('_',' ')+'. '+(campaign.group_review_notes||'')
       : 'Loaded separate Local / International / MOQ settings for '+(product.product_name||'this product')+'.';
   }
 }
@@ -699,6 +642,7 @@ function renderCampaigns(error){
 
     return '<article class="shipping-moq-row" data-seller-campaign="'+esc(campaign.id)+'">'+
       '<header><div><b>'+esc(campaign.campaign_reference)+'</b><h3>'+esc(campaign.product_name||'Group Order')+'</h3><small>Payments: '+fmt(campaign.opening_at)+' → '+fmt(campaign.closing_at)+'</small></div><span>'+esc(String(campaign.status).replaceAll('_',' '))+'</span></header>'+
+      '<p class="group-publication-status"><strong>Publication: '+esc(String(campaign.group_approval_status||'pending').replaceAll('_',' '))+'</strong> · Product approval: '+esc(String(campaign.product_approval_status||'pending').replaceAll('_',' '))+(campaign.group_review_notes?' · '+esc(campaign.group_review_notes):'')+'</p>'+
       '<div class="shipping-moq-progress"><span style="width:'+pct+'%"></span></div>'+
       '<div class="shipping-moq-row-grid">'+
         '<div><small>MOQ</small><strong>'+Number(campaign.minimum_quantity||0)+'</strong></div>'+
@@ -817,7 +761,6 @@ const init=async()=>{
   loadStyle();
   ensureProductFields();
   ensureDashboard();
-  captureProductSettings();
   handleModeChange();
 
   document.addEventListener('leogo:seller-product-editing',async(event)=>{
@@ -852,6 +795,8 @@ const init=async()=>{
 window.leogoProductModes={
   shippingPayload,
   campaignPayload,
+  readSettingsForSave,
+  refreshSavedProduct,
   applyProductExtension,
   resetProductExtension,
   renderCampaigns,

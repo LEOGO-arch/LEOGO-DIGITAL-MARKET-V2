@@ -62,8 +62,8 @@ function partnerNodes(){
   nodes['#productMoqMinimum'].value='5';
   nodes['#productMoqMaximum'].value='20';
   nodes['#productGroupEnabled'].checked=true;
-  nodes['#groupOpening'].value='2026-10-05T09:00';
-  nodes['#groupClosing'].value='2026-10-10T18:00';
+  nodes['#groupOpening'].value=new Date(Date.now()-86400000).toISOString().slice(0,16);
+  nodes['#groupClosing'].value=new Date(Date.now()+86400000).toISOString().slice(0,16);
   nodes['#groupUnitPrice'].value='9500';
   nodes['#groupClosePolicy'].value='deadline';
   nodes['#groupExpectedDeliveryDate'].value='2026-11-20';
@@ -127,8 +127,8 @@ test('Group campaign accepts optional dispatch date and preserves payment window
   const {qa}=moduleScope('partner/shipping-moq.js','campaignPayload',nodes);
   const campaign=qa.campaignPayload();
   assert.equal(campaign.expected_dispatch_date,null);
-  assert.equal(new Date(campaign.opening_at).getTime(),new Date('2026-10-05T09:00').getTime());
-  assert.equal(new Date(campaign.closing_at).getTime(),new Date('2026-10-10T18:00').getTime());
+  assert.equal(new Date(campaign.opening_at).getTime(),new Date(nodes['#groupOpening'].value).getTime());
+  assert.equal(new Date(campaign.closing_at).getTime(),new Date(nodes['#groupClosing'].value).getTime());
 });
 
 function customer(){

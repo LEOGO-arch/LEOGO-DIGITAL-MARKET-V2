@@ -2148,6 +2148,8 @@ $('#sellerProductForm').addEventListener('submit',async e=>{
 
     // Validate before uploads; persist with the product in the same RPC transaction.
     const deliveryPackage=window.leogoRouteDelivery?.sellerPayload();
+    if(typeof window.leogoProductModes?.readSettingsForSave!=='function')throw new Error('Product selling settings are not ready. Refresh the portal before saving.');
+    const modeSettings=window.leogoProductModes.readSettingsForSave();
 
     const selectedCategory=categories.find(x=>x.id===$('#productCategory').value);
     const selectedSubcategory=subcategories.find(x=>x.id===$('#productSubcategory').value);
@@ -2255,10 +2257,13 @@ $('#sellerProductForm').addEventListener('submit',async e=>{
     if(submitButton)submitButton.textContent='Saving Product…';
     status($('#productFormStatus'),'Saving product with '+variants.length+' variant'+(variants.length===1?'':'s')+'…');
 
-    const {data,error}=await client.rpc('seller_save_product_with_variants',{
+    const {data,error}=await client.rpc('seller_save_product_and_fulfilment',{
       p_product_id:editingProduct?.id||null,
       p_product:productPayload,
-      p_variants:variants
+      p_variants:variants,
+      p_shipping:modeSettings.shipping,
+      p_campaign:modeSettings.campaign,
+      p_zone_minutes:modeSettings.zoneMinutes
     });
     if(error)throw error;
     saveCommitted=true;
@@ -2266,8 +2271,8 @@ $('#sellerProductForm').addEventListener('submit',async e=>{
     const savedProductId=data?.product_id||editingProduct?.id||null;
     const savedCount=Number(data?.variant_count??variants.length);
 
-    // Additive integration hook: optional extensions (for example Shipping / MOQ)
-    // can persist their own data only after the core Seller product save succeeds.
+    // All selling, shipping and campaign settings have already committed atomically.
+    // Notify draft/UI refresh listeners only; do not perform a second save.
     if(savedProductId){
       document.dispatchEvent(new CustomEvent('leogo:seller-product-saved',{
         detail:{productId:savedProductId}
@@ -2276,10 +2281,11 @@ $('#sellerProductForm').addEventListener('submit',async e=>{
 
     status(
       $('#productFormStatus'),
-      'Product saved successfully'+(hasVariants?' with '+savedCount+' variant'+(savedCount===1?'':'s'):'')+'. Submitted to Admin for approval before customer publication.',
+      'Product saved successfully'+(hasVariants?' with '+savedCount+' variant'+(savedCount===1?'':'s'):'')+(data?.campaign_id?'. Item and Group Order settings saved together. Product and Group Order publication require Admin review.':'. Submitted to Admin for approval before customer publication.'),
       'success'
     );
 
+    try{await window.leogoProductModes.refreshSavedProduct();}catch(refreshError){console.warn('Saved product settings refresh failed:',refreshError);}
     const refreshed=await loadProducts({focusProductId:savedProductId});
     const visible=Boolean(savedProductId&&refreshed.some(product=>product.id===savedProductId));
 
