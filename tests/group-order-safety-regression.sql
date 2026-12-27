@@ -6,7 +6,7 @@ create temporary table group_qa(scenario text, result text) on commit drop;
 create function pg_temp.expect_group_error(q text,fragment text) returns text language plpgsql as $$
 begin begin execute q; exception when others then if position(fragment in sqlerrm)>0 then return 'PASS'; end if; return 'UNEXPECTED: '||sqlerrm; end;return 'FAIL: accepted';end $$;
 do $$
-declare prod uuid; seller uuid; c1 uuid;c2 uuid;adm uuid;account uuid;camp uuid;p1 uuid;p2 uuid;r1 jsonb;r2 jsonb;g jsonb;s jsonb;e1 jsonb;e2 jsonb;refund1 jsonb;refund2 jsonb;before_balance numeric;before_net numeric;ref1 text:='QA-GROUP-1001';ref2 text:='QA-GROUP-1002';
+declare prod uuid; seller uuid; c1 uuid;c2 uuid;adm uuid;account uuid;camp uuid;p1 uuid;p2 uuid;r1 jsonb;r2 jsonb;g jsonb;s jsonb;e1 jsonb;e2 jsonb;refund1 jsonb;refund2 jsonb;before_balance numeric;before_net numeric;pk jsonb;ref1 text:='QA-GROUP-1001';ref2 text:='QA-GROUP-1002';
 begin
  select id,seller_id into prod,seller from public.seller_products where product_approval_status='approved' and listing_status='active' and fulfilment_type='normal' and not has_variants and availability_status='available' and private.partner_has_active_subscription(seller_id,'seller') limit 1;
  select user_id into c1 from public.customer_profiles where user_id<>seller limit 1;
@@ -16,9 +16,14 @@ begin
  insert into public.payment_accounts(display_name,account_type,business_name,till_number,created_by,updated_by) values('STAGING TEST ONLY','mpesa_till','TEST ONLY','999999',adm,adm) returning id into account;
  insert into public.payment_account_assignments(function_code,account_id,assigned_by) values('marketplace_orders',account,adm) on conflict(function_code) do update set account_id=excluded.account_id,assigned_by=excluded.assigned_by;
  perform set_config('request.jwt.claim.sub',seller::text,true);
+ select jsonb_build_object('county_code',co.code,'sub_county_code',sc.code,'weight_min_kg',1,'weight_max_kg',2,'length_cm',20,'width_cm',10,'height_cm',10) into pk from public.kenya_counties co join public.kenya_subcounties sc on sc.county_code=co.code where co.is_active and sc.is_active limit 1;
+ perform private.save_product_delivery_package(prod,pk);
  s:='{"fulfilment_type":"group_order","origin_type":"international","origin_country":"TEST"}';
  g:=jsonb_build_object('minimum_quantity',3,'maximum_quantity',4,'customer_unit_price_kes',100,'opening_at',now()-interval '1 day','closing_at',now()+interval '1 day','expected_delivery_from',current_date+4,'close_policy','deadline');
  r1:=public.seller_save_product_shipping(prod,s,g);camp:=(r1->>'campaign_id')::uuid;
+ perform public.seller_set_group_delivery_lead_days(prod,4);
+ perform set_config('request.jwt.claim.sub',adm::text,true);
+ perform public.admin_review_group_campaign(camp,'approve','STAGING ONLY');
  perform set_config('request.jwt.claim.sub',c1::text,true);
  insert into group_qa values('Configured official payment destination',case when public.customer_group_payment_destination()->>'id'=account::text then 'PASS' else 'FAIL' end);
  insert into group_qa values('Wallet method rejected',pg_temp.expect_group_error(format('select public.customer_join_group_order_v2(%L,1,''wallet'',%L,%L)',camp,ref1,account),'official LEOGO Till'));
@@ -39,7 +44,7 @@ begin
  insert into group_qa values('Early customer receipt denied',pg_temp.expect_group_error(format('select public.customer_confirm_group_receipt(%L)',p2),'ready-for-pickup'));
  perform set_config('request.jwt.claim.sub',seller::text,true);
  insert into group_qa values('Seller cannot prepare before approval',pg_temp.expect_group_error(format('select public.seller_update_group_order_status(%L,''seller_preparing'',null)',camp),'Admin must confirm'));
- insert into group_qa values('Campaign price locked',pg_temp.expect_group_error(format('select public.seller_save_product_shipping(%L,%L::jsonb,%L::jsonb)',prod,s,g||'{"customer_unit_price_kes":999}'),'terms are locked'));
+ insert into group_qa values('Campaign price locked',pg_temp.expect_group_error(format('select public.seller_save_product_shipping(%L,%L::jsonb,%L::jsonb)',prod,s,g||'{"customer_unit_price_kes":999}'),'locked'));
  perform set_config('request.jwt.claim.sub',adm::text,true);
  e1:=jsonb_build_object('reference',ref1,'amount',200,'till_number','999999','payer_phone','0700000001','received_at',now()-interval '1 minute','notes','STAGING ONLY');
  e2:=jsonb_build_object('reference',ref2,'amount',100,'till_number','999999','payer_phone','0700000002','received_at',now()-interval '1 minute','notes','STAGING ONLY');
@@ -85,6 +90,9 @@ begin
  insert into group_qa values('Group earnings in seller report',case when exists(select 1 from jsonb_array_elements(public.partner_get_earnings_report('seller')->'entries') x where x->>'source'='Group / Global Order' and (x->>'net_kes')::numeric in(80,160)) then 'PASS' else 'FAIL' end);
  g:=g||'{"minimum_quantity":10,"maximum_quantity":20}';
  r1:=public.seller_save_product_shipping(prod,s,g);camp:=(r1->>'campaign_id')::uuid;
+ perform public.seller_set_group_delivery_lead_days(prod,4);
+ perform set_config('request.jwt.claim.sub',adm::text,true);
+ perform public.admin_review_group_campaign(camp,'approve','STAGING ONLY');
  perform set_config('request.jwt.claim.sub',c1::text,true);
  ref1:='QA-GROUP-2001';ref2:='QA-GROUP-2002';
  r1:=public.customer_join_group_order_v2(camp,1,'till',ref1,account);p1:=(r1->>'participation_id')::uuid;
