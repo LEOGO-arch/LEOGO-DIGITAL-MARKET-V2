@@ -9,6 +9,10 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&
 const money=v=>'KSh '+Number(v||0).toLocaleString('en-KE',{maximumFractionDigits:2});
 const fmt=v=>v?new Date(v).toLocaleString('en-KE',{dateStyle:'medium',timeStyle:'short'}):'—';
 let campaigns=[];
+const groupGate=window.leogoProtectedAdmin;
+const groupPermissions=['orders.read'];
+let groupRead=0;
+function clearGroupOrders(){groupRead++;campaigns=[];const list=$('#adminGroupOrderList');if(list)list.textContent='Sign in with order access to view Group Orders.';const summary=$('#groupOrderAdminSummary');if(summary)summary.textContent='';const count=$('#sidebarGroupOrderCount');if(count)count.textContent='0';}
 function loadStyle(){if($('#shippingMoqAdminStyle'))return;const l=document.createElement('link');l.id='shippingMoqAdminStyle';l.rel='stylesheet';l.href='../css/shipping-moq.css?v=1';document.head.appendChild(l);}
 function ensureUI(){
  const nav=$('.admin-nav');if(nav&&!$('#openGroupOrderAdmin')){const b=document.createElement('button');b.id='openGroupOrderAdmin';b.type='button';b.innerHTML='<i>🌍</i><span>Group / Global Orders</span><em id="sidebarGroupOrderCount">0</em>';const orders=nav.querySelector('[data-admin-view="orders"]');orders?.insertAdjacentElement('afterend',b);if(!orders)nav.appendChild(b);}
@@ -57,12 +61,16 @@ function adminGroupEta(joinedAt,days){
   return result.toLocaleDateString('en-KE',{timeZone:'UTC',day:'numeric',month:'short',year:'numeric'});
 }
 async function loadGroups(){
+  const token=groupGate?.capture(groupPermissions);if(groupGate&&!token){clearGroupOrders();return;}
+  const read=++groupRead;
   const host=$('#adminGroupOrderList');
   if(host)host.innerHTML='<div class="shipping-moq-status">Loading campaigns…</div>';
   const {data,error}=await client.rpc('admin_list_group_orders');
+  if(read!==groupRead||(groupGate&&!groupGate.current(token,groupPermissions)))return;
   campaigns=error?[]:(Array.isArray(data)?data:[]);
   if(!error){
     const periods=await client.rpc('public_group_delivery_lead_days');
+    if(read!==groupRead||(groupGate&&!groupGate.current(token,groupPermissions)))return;
     if(!periods.error){
       const leadMap=new Map((Array.isArray(periods.data)?periods.data:[]).map(x=>[x.campaign_id,x.delivery_lead_days]));
       campaigns.forEach(c=>{if(leadMap.has(c.id))c.delivery_lead_days=leadMap.get(c.id);});
@@ -70,26 +78,54 @@ async function loadGroups(){
   }
   render(error);
 }
-function render(error){const host=$('#adminGroupOrderList');if(!host)return;if(error){host.innerHTML='<div class="shipping-moq-empty">'+esc(error.message)+'</div>';return;}const active=campaigns.filter(c=>!['delivered_collected','refunded','cancelled','moq_failed_closed'].includes(c.status)).length,pending=campaigns.reduce((n,c)=>n+(c.participants||[]).filter(x=>x.payment_status==='submitted').length,0),refunds=campaigns.filter(c=>['resolution_required','in_progress'].includes(c.refund_status)).length;$('#sidebarGroupOrderCount').textContent=active;$('#groupOrderAdminSummary').innerHTML='<article><small>Campaigns</small><strong>'+campaigns.length+'</strong></article><article><small>Active</small><strong>'+active+'</strong></article><article><small>Payments to verify</small><strong>'+pending+'</strong></article><article><small>Refund resolution</small><strong>'+refunds+'</strong></article>';if(!campaigns.length){host.innerHTML='<div class="shipping-moq-empty">No Group / Global Orders yet.</div>';return;}host.innerHTML=campaigns.map(c=>{const pct=Math.min(100,Number(c.quantity_committed||0)/Number(c.minimum_quantity||1)*100),origin=c.origin||{};return '<article class="shipping-moq-row admin"><header><div><b>'+esc(c.campaign_reference)+'</b><h3>'+esc(c.product_name)+'</h3><small>'+esc(c.seller_name||'Seller')+' · Ships from '+esc(origin.origin_town_city||origin.origin_county_region||origin.origin_country||'—')+'</small></div><span>'+esc(String(c.status).replaceAll('_',' '))+'</span></header><div class="shipping-moq-progress"><span style="width:'+pct+'%"></span></div><div class="shipping-moq-row-grid"><div><small>MOQ / Joined</small><strong>'+c.quantity_committed+' / '+c.minimum_quantity+'</strong></div><div><small>Remaining</small><strong>'+c.remaining_quantity+'</strong></div><div><small>Customers</small><strong>'+c.participant_count+'</strong></div><div><small>Committed / Paid</small><strong>'+money(c.amount_committed_kes)+' / '+money(c.amount_paid_kes)+'</strong></div><div><small>Open / Close</small><strong>'+fmt(c.opening_at)+'<br>'+fmt(c.closing_at)+'</strong></div><div><small>Refund</small><strong>'+esc(c.refund_status)+'</strong></div><div><small>Delivery estimate</small><strong>'+(c.delivery_lead_days?esc(c.delivery_lead_days+' calendar days from each customer order'):esc(fmt(c.expected_delivery_from)))+'</strong></div></div><details><summary>Participants & payment verification</summary><div class="shipping-participants">'+(c.participants||[]).map(p=>'<div><span>'+esc(p.customer_name||p.customer_id)+' · Qty '+p.quantity+' · '+money(p.amount_kes)+(c.delivery_lead_days?' · ETA '+esc(adminGroupEta(p.joined_at,c.delivery_lead_days)):'')+' · '+esc(p.payment_method)+' · '+esc(p.payment_reference||'No ref')+'</span><b>'+esc(p.payment_status)+'</b>'+(p.payment_status==='submitted'?'<button data-payment="'+p.id+'" data-decision="verify">Verify</button><button data-payment="'+p.id+'" data-decision="reject">Reject</button>':'')+(p.refund_status==='pending'||p.refund_status==='processing'?'<button data-refund="'+p.id+'">Complete Refund</button>':'')+'</div>').join('')+'</div></details><div class="shipping-stage-actions">'+[['pause','Pause'],['resume','Resume'],['extend','Extend'],['close','Close'],['confirm','Confirm Order'],['arrived_destination','Arrived Destination'],['at_sorting_center','At Sorting Center'],['out_for_delivery','Out for Delivery'],['ready_pickup','Ready Pickup'],['delivered_collected','Delivered / Collected'],['cancel','Cancel'],['start_refund','Start Refund']].map(a=>'<button type="button" data-admin-campaign="'+c.id+'" data-action="'+a[0]+'">'+a[1]+'</button>').join('')+'</div></article>';}).join('');}
-async function manage(id,action){let value=null,notes='';if(action==='extend'){value=prompt('New closing date/time (example 2026-10-15T18:00:00+03:00):');if(!value)return;}notes=prompt('Admin note (optional):')||'';if(['cancel','start_refund','close'].includes(action)&&!confirm('Confirm '+action.replaceAll('_',' ')+' for this campaign?'))return;const {error}=await client.rpc('admin_manage_group_order',{p_campaign_id:id,p_action:action,p_value:value,p_notes:notes});if(error)throw error;await loadGroups();}
-async function reviewPayment(id,decision){const notes=prompt('Payment review note (optional):')||'';const {error}=await client.rpc('admin_review_group_order_payment',{p_participation_id:id,p_decision:decision,p_notes:notes});if(error)alert(error.message);await loadGroups();}
-async function refund(id){const reference=prompt('Enter refund transaction/reference:');if(!reference)return;const notes=prompt('Refund note (optional):')||'';const {error}=await client.rpc('admin_complete_group_order_refund',{p_participation_id:id,p_reference:reference,p_notes:notes});if(error)alert(error.message);await loadGroups();}
+function render(error){const host=$('#adminGroupOrderList');if(!host)return;if(error){host.innerHTML='<div class="shipping-moq-empty">'+esc(error.message)+'</div>';return;}const active=campaigns.filter(c=>!['delivered_collected','refunded','cancelled','moq_failed_closed'].includes(c.status)).length,pending=campaigns.reduce((n,c)=>n+(c.participants||[]).filter(x=>x.payment_status==='submitted').length,0),refunds=campaigns.filter(c=>['resolution_required','in_progress'].includes(c.refund_status)).length;$('#sidebarGroupOrderCount').textContent=active;$('#groupOrderAdminSummary').innerHTML='<article><small>Campaigns</small><strong>'+campaigns.length+'</strong></article><article><small>Active</small><strong>'+active+'</strong></article><article><small>Payments to verify</small><strong>'+pending+'</strong></article><article><small>Refund resolution</small><strong>'+refunds+'</strong></article>';if(!campaigns.length){host.innerHTML='<div class="shipping-moq-empty">No Group / Global Orders yet.</div>';return;}host.innerHTML=campaigns.map(c=>{const pct=Math.min(100,Number(c.quantity_committed||0)/Number(c.minimum_quantity||1)*100),origin=c.origin||{};return '<article class="shipping-moq-row admin"><header><div><b>'+esc(c.campaign_reference)+'</b><h3>'+esc(c.product_name)+'</h3><small>'+esc(c.seller_name||'Seller')+' · Ships from '+esc(origin.origin_town_city||origin.origin_county_region||origin.origin_country||'—')+'</small></div><span>'+esc(String(c.status).replaceAll('_',' '))+'</span></header><div class="shipping-moq-progress"><span style="width:'+pct+'%"></span></div><div class="shipping-moq-row-grid"><div><small>MOQ / Joined</small><strong>'+c.quantity_committed+' / '+c.minimum_quantity+'</strong></div><div><small>Remaining</small><strong>'+c.remaining_quantity+'</strong></div><div><small>Customers</small><strong>'+c.participant_count+'</strong></div><div><small>Committed / Paid</small><strong>'+money(c.amount_committed_kes)+' / '+money(c.amount_paid_kes)+'</strong></div><div><small>Open / Close</small><strong>'+fmt(c.opening_at)+'<br>'+fmt(c.closing_at)+'</strong></div><div><small>Refund</small><strong>'+esc(c.refund_status)+'</strong></div><div><small>Delivery estimate</small><strong>'+(c.delivery_lead_days?esc(c.delivery_lead_days+' calendar days from each customer order'):esc(fmt(c.expected_delivery_from)))+'</strong></div></div><details><summary>Participants & payment verification</summary><div class="shipping-participants">'+(c.participants||[]).map(p=>'<div><span>'+esc(p.customer_name||p.customer_id)+' · Qty '+p.quantity+' · '+money(p.amount_kes)+(c.delivery_lead_days?' · ETA '+esc(adminGroupEta(p.joined_at,c.delivery_lead_days)):'')+' · '+esc(p.payment_method)+' · '+esc(p.payment_reference||'No ref')+(p.receiving_till?' · Expected Till '+esc(p.receiving_till):'')+'</span><b>'+esc(p.payment_status)+'</b><small>'+esc(p.customer_confirmed_at?'Receipt confirmed':'Receipt not confirmed')+'</small>'+(p.payment_status==='submitted'?'<button data-payment="'+p.id+'" data-decision="verify">Verify</button><button data-payment="'+p.id+'" data-decision="reject">Reject</button>':'')+(p.refund_status==='pending'||p.refund_status==='processing'?'<button data-refund="'+p.id+'">Complete Refund</button>':'')+'</div>').join('')+'</div></details><div class="shipping-stage-actions">'+[['pause','Pause'],['resume','Resume'],['extend','Extend'],['close','Close'],['confirm','Confirm Order'],['arrived_destination','Arrived Destination'],['at_sorting_center','At Sorting Center'],['out_for_delivery','Out for Delivery'],['ready_pickup','Ready Pickup'],['delivered_collected','Delivered / Collected'],['cancel','Cancel'],['start_refund','Start Refund']].map(a=>'<button type="button" data-admin-campaign="'+c.id+'" data-action="'+a[0]+'">'+a[1]+'</button>').join('')+'</div></article>';}).join('');}
+async function manage(id,action){let value=null,notes='';if(action==='extend'){value=prompt('New closing date/time (example 2026-10-15T18:00:00+03:00):');if(!value)return;}if(action==='confirm'){value=prompt('Agreed seller net payment per unit (KSh). Confirm this amount against the seller agreement; it must not exceed the customer unit price.');if(value===null||!value.trim())return;}notes=prompt('Admin note (optional):')||'';if(['cancel','start_refund','close','confirm','delivered_collected'].includes(action)&&!confirm('Confirm '+action.replaceAll('_',' ')+' for this campaign?'))return;const {error}=await client.rpc('admin_manage_group_order',{p_campaign_id:id,p_action:action,p_value:value,p_notes:notes});if(error)throw error;await loadGroups();}
+function evidenceTime(label){
+  const raw=prompt(label+' (EAT, YYYY-MM-DD HH:mm):');
+  if(raw===null)return null;
+  if(!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(raw.trim()))throw new Error('Enter a valid date/time in EAT.');
+  const value=raw.trim().replace(' ','T')+':00+03:00';
+  if(!Number.isFinite(Date.parse(value)))throw new Error('Enter a valid date/time.');
+  return value;
+}
+async function reviewPayment(id,decision){
+  let notes='';
+  if(decision==='verify'){
+    const reference=prompt('From the official receiving Till statement, enter the independently verified transaction reference:');if(!reference)return;
+    const amount=prompt('Actual amount received (KSh) from the official statement:');if(!amount)return;
+    const till_number=prompt('Actual receiving Till number from the official statement:');if(!till_number)return;
+    const payer_phone=prompt('Original payer phone from the independently verified receipt:');if(!payer_phone)return;
+    const received_at=evidenceTime('Actual transaction time');if(!received_at)return;
+    notes=JSON.stringify({reference,amount,till_number,payer_phone,received_at,notes:prompt('Payment review note (optional):')||''});
+  }else{notes=prompt('Reason for rejection:');if(notes===null)return;}
+  const {error}=await client.rpc('admin_review_group_order_payment',{p_participation_id:id,p_decision:decision,p_notes:notes});if(error)throw error;await loadGroups();
+}
+async function refund(id){
+  const reference=prompt('Enter the independently verified completed refund transfer reference:');if(!reference)return;
+  const amount=prompt('Actual amount refunded (KSh):');if(!amount)return;
+  const recipient_phone=prompt('Actual refund recipient phone from transfer receipt (must be the original verified payer):');if(!recipient_phone)return;
+  const refunded_at=evidenceTime('Actual completed refund time');if(!refunded_at)return;
+  if(!confirm('Record this already completed refund? This does not send money.'))return;
+  const notes=JSON.stringify({amount,recipient_phone,refunded_at,notes:prompt('Refund note (optional):')||''});
+  const {error}=await client.rpc('admin_complete_group_order_refund',{p_participation_id:id,p_reference:reference,p_notes:notes});if(error)throw error;await loadGroups();
+}
 let authLoaded=false;
 async function loadAuthenticatedData(){
   if(authLoaded)return true;
   const {data,error}=await client.auth.getSession();
   if(error||!data?.session?.user)return false;
   authLoaded=true;
-  await Promise.all([loadDefaults(),loadGroups()]);
+  await Promise.all([loadDefaults(),...(groupGate?[]:[loadGroups()])]);
   return true;
 }
 function watchAdminAuth(){
   loadAuthenticatedData().catch(()=>{});
+  if(groupGate)groupGate.watch(groupPermissions,loadGroups,clearGroupOrders);
   client.auth.onAuthStateChange((event,session)=>{
     if(session?.user&&!authLoaded){
       setTimeout(()=>loadAuthenticatedData().catch(()=>{}),0);
     }
-    if(!session?.user&&event==='SIGNED_OUT')authLoaded=false;
+    if(!session?.user&&event==='SIGNED_OUT'){authLoaded=false;clearGroupOrders();}
   });
 }
 const init=()=>{loadStyle();ensureUI();watchAdminAuth();document.addEventListener('click',e=>{const a=e.target.closest('[data-admin-campaign]');if(a)manage(a.dataset.adminCampaign,a.dataset.action).catch(err=>alert('Group Order action failed: '+(err?.message||'Please retry.')));const p=e.target.closest('[data-payment]');if(p)reviewPayment(p.dataset.payment,p.dataset.decision).catch(err=>alert('Payment review failed: '+(err?.message||'Please retry.')));const r=e.target.closest('[data-refund]');if(r)refund(r.dataset.refund).catch(err=>alert('Refund action failed: '+(err?.message||'Please retry.')));});};

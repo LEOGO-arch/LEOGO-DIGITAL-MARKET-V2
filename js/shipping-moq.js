@@ -15,6 +15,7 @@ const norm=v=>String(v||'').trim().toLowerCase();
 
 let catalogue=[];
 let groups=[];
+let groupCustomerRead=0, groupCurrentUserId=null;
 
 function loadStyle(){
   if($('#shippingMoqStyle'))return;
@@ -99,7 +100,7 @@ async function attachGroupDeliveryPeriods(){
 }
 
 function canJoin(campaign){
-  if(!campaign||!['collecting_orders','moq_reached'].includes(campaign.status))return false;
+  if(!campaign||campaign.closed_at||!['collecting_orders','moq_reached'].includes(campaign.status))return false;
   const now=Date.now();
   const opening=new Date(campaign.opening_at).getTime();
   const closing=new Date(campaign.closing_at).getTime();
@@ -284,12 +285,12 @@ function ensureUI(){
       '<header><div><span>JOIN GROUP ORDER</span><h2 id="groupJoinTitle">Group Order</h2><p id="groupJoinSummary"></p></div><button type="button" data-close-group>×</button></header>'+
       '<input id="groupJoinCampaignId" type="hidden">'+
       '<label>Quantity<input id="groupJoinQuantity" type="number" min="1" step="1" value="1" required></label>'+
-      '<label>Payment method<select id="groupJoinPaymentMethod" required><option value="till">M-Pesa Till</option><option value="paybill">M-Pesa Paybill</option><option value="bank">Bank</option></select></label>'+
-      '<label>Payment reference<input id="groupJoinPaymentReference" maxlength="100" required placeholder="Paste payment reference"></label>'+
+      '<label>Payment method<select id="groupJoinPaymentMethod" required><option value="till">M-Pesa Till</option></select></label><p id="groupPaymentDestination" class="shipping-moq-note" role="status">Checking official payment destination…</p>'+
+      '<label>Payment reference<input id="groupJoinPaymentReference" maxlength="41" required placeholder="Enter the official M-Pesa transaction reference"></label>'+
       '<div id="groupJoinTotal" class="shipping-moq-total"></div>'+
       '<p class="shipping-moq-note">Admin verifies payment. Seller settlement stays held until MOQ is reached, the campaign is confirmed, and delivery conditions are satisfied.</p>'+
       '<div id="groupJoinStatus" class="shipping-moq-status"></div>'+
-      '<footer><button type="button" data-close-group>Cancel</button><button type="submit">Join Group Order</button></footer>'+
+      '<footer><button type="button" data-close-group>Cancel</button><button type="submit" disabled>Join Group Order</button></footer>'+
     '</form>';
   document.body.appendChild(modal);
 }
@@ -350,8 +351,14 @@ function renderCustomer(){
         '<div><small>Payment closes</small><strong>'+fmtDateTime(campaign.closing_at)+'</strong></div>'+
         '<div><small>Expected dispatch</small><strong>'+fmtDate(campaign.expected_dispatch_date)+'</strong></div>'+
         '<div><small>Expected delivery</small><strong>'+esc(groupExpectedDelivery({...campaign,delivery_lead_days:item.delivery_lead_days??campaign.delivery_lead_days},item.joined_at))+'</strong></div>'+
+        '<div><small>Payment status</small><strong>'+esc(String(item.payment_status||'submitted').replaceAll('_',' '))+'</strong></div>'+
         '<div><small>Refund state</small><strong>'+esc(item.refund_status||campaign.refund_status||'not required')+'</strong></div>'+
+        (item.refund_reference?'<div><small>Refund reference</small><strong>'+esc(item.refund_reference)+'</strong></div>':'')+
+        (item.origin?.distribution_center?'<div><small>Distribution center</small><strong>'+esc(item.origin.distribution_center)+'</strong></div>':'')+
+        '<div><small>Your handover</small><strong>'+esc(item.customer_confirmed_at?'Confirmed '+fmtDateTime(item.customer_confirmed_at):'Not confirmed')+'</strong></div>'+
       '</div>'+
+      (campaign.status==='ready_pickup'&&item.payment_status==='verified_paid'&&item.refund_status==='not_required'&&!item.customer_confirmed_at?'<button type="button" data-group-confirm-receipt="'+esc(item.participation_id)+'">Confirm I received my items</button>':'')+
+      '<div role="status" data-group-receipt-status="'+esc(item.participation_id)+'"></div>'+
     '</article>';
   }).join('');
 }
@@ -380,16 +387,21 @@ async function loadMarket(){
 }
 
 async function loadCustomer(){
+  const read=++groupCustomerRead;
   const {data:{user}}=await client.auth.getUser();
+  if(read!==groupCustomerRead)return;
   if(!user){
     groups=[];
     renderCustomer();
     return;
   }
   const {data,error}=await client.rpc('customer_list_group_orders');
+  if(read!==groupCustomerRead)return;
   groups=error?[]:(Array.isArray(data)?data:[]);
+  if(error){const host=$('#customerGroupOrderList');if(host)host.textContent='Unable to load your Group Orders. Please refresh.';return;}
   if(!error){
     const result=await client.rpc('customer_group_delivery_lead_days');
+    if(read!==groupCustomerRead)return;
     if(result.error)console.warn('[Group Orders] Joined-order estimate lookup unavailable:',result.error.message);
     else{
       const savedDays=new Map((Array.isArray(result.data)?result.data:[]).map(row=>[row.campaign_id,row.delivery_lead_days]));
@@ -402,7 +414,11 @@ async function loadCustomer(){
   renderCustomer();
 }
 
+let groupDestination=null, groupOpenRequest=0;
 async function openJoin(id){
+  const request=++groupOpenRequest;
+  groupDestination=null;
+  if($('#groupJoinForm button[type="submit"]'))$('#groupJoinForm button[type="submit"]').disabled=true;
   if(!catalogue.some(row=>row.group_campaign?.id===id))await loadMarket();
   const product=catalogue.find(row=>row.group_campaign?.id===id);
   if(!product||!canJoin(product.group_campaign))return;
@@ -419,7 +435,17 @@ async function openJoin(id){
     ? Math.max(0,Number(campaign.maximum_quantity)-Number(campaign.quantity_committed||0))
     : '';
   $('#groupJoinModal').hidden=false;
+  $('#groupPaymentDestination').textContent='Checking official payment destination…';
   updateTotal();
+  const {data:{user},error:authError}=await client.auth.getUser();
+  if(request!==groupOpenRequest)return;
+  if(authError||!user){$('#groupPaymentDestination').textContent='Sign in before paying or joining this Group Order.';return;}
+  const {data,error}=await client.rpc('customer_group_payment_destination');
+  if(request!==groupOpenRequest)return;
+  if(error||!data?.id||!data?.till_number){$('#groupPaymentDestination').textContent='Official payment destination unavailable. Do not pay; please retry or contact LEOGO.';return;}
+  groupDestination=data;
+  $('#groupPaymentDestination').textContent='Pay only to '+(data.display_name||'LEOGO')+' • Till '+data.till_number+(data.business_name?' • '+data.business_name:'')+'. Confirm the amount and recipient in M-Pesa. '+(data.instructions||'');
+  $('#groupJoinForm button[type="submit"]').disabled=false;
 }
 
 function updateTotal(){
@@ -434,7 +460,7 @@ function updateTotal(){
 let joining=false;
 async function submitJoin(event){
   event.preventDefault();
-  if(joining)return;
+  if(joining||!groupDestination)return;
   const status=$('#groupJoinStatus');
   const button=$('#groupJoinForm button[type="submit"]');
   joining=true;
@@ -448,11 +474,13 @@ async function submitJoin(event){
     return;
   }
 
-  const {error}=await client.rpc('customer_join_group_order',{
+  if(!groupDestination)throw new Error('Refresh the official payment destination before submitting.');
+  const {error}=await client.rpc('customer_join_group_order_v2',{
     p_campaign_id:$('#groupJoinCampaignId').value,
     p_quantity:Number($('#groupJoinQuantity').value),
     p_payment_method:$('#groupJoinPaymentMethod').value,
-    p_payment_reference:$('#groupJoinPaymentReference').value.trim()
+    p_payment_reference:$('#groupJoinPaymentReference').value.trim(),
+    p_account_id:groupDestination.id
   });
 
   if(error)throw error;
@@ -463,7 +491,7 @@ async function submitJoin(event){
     status.textContent=error?.message||'Unable to submit this Group Order. Please retry.';
   }finally{
     joining=false;
-    if(button)button.disabled=false;
+    if(button)button.disabled=!groupDestination;
   }
 }
 
@@ -472,6 +500,15 @@ const init=()=>{
   ensureUI();
   loadMarket().catch(error=>console.warn('[Group Orders] Marketplace load failed:',error));
   loadCustomer().catch(error=>console.warn('[Group Orders] Customer orders load failed:',error));
+  client.auth.onAuthStateChange?.((event,session)=>{
+    const nextUser=session?.user?.id||null;
+    if(nextUser!==groupCurrentUserId||event==='SIGNED_OUT'){
+      groupCurrentUserId=nextUser;
+      groupCustomerRead++;groupOpenRequest++;groupDestination=null;groups=[];renderCustomer();
+      const modal=$('#groupJoinModal');if(modal)modal.hidden=true;
+      if(session?.user)setTimeout(()=>loadCustomer().catch(()=>{}),0);
+    }
+  });
 
   $('#refreshGroupMarketplace')?.addEventListener('click',()=>loadMarket().catch(error=>console.warn('[Group Orders] Refresh failed:',error)));
   $('#refreshCustomerGroups')?.addEventListener('click',()=>loadCustomer().catch(error=>console.warn('[Group Orders] Customer refresh failed:',error)));
@@ -484,8 +521,13 @@ const init=()=>{
 
   document.addEventListener('click',event=>{
     const join=event.target.closest('[data-join-group]');
-    if(join)openJoin(join.dataset.joinGroup);
-    if(event.target.closest('[data-close-group]'))$('#groupJoinModal').hidden=true;
+    if(join)openJoin(join.dataset.joinGroup).catch(error=>{const el=$('#groupPaymentDestination');if(el)el.textContent=error?.message||'Unable to load official payment details. Do not pay.';});
+    if(event.target.closest('[data-close-group]')){groupOpenRequest++;groupDestination=null;$('#groupJoinModal').hidden=true;}
+    const receipt=event.target.closest('[data-group-confirm-receipt]');
+    if(receipt&&!receipt.disabled&&confirm('Confirm you have physically received all items for this Group Order participation?')){
+      receipt.disabled=true;
+      client.rpc('customer_confirm_group_receipt',{p_participation_id:receipt.dataset.groupConfirmReceipt}).then(({error})=>{if(error)throw error;return loadCustomer();}).catch(error=>{alert(error?.message||'Receipt confirmation failed. Please retry.');receipt.disabled=false;});
+    }
   });
 };
 
