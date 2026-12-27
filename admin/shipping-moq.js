@@ -1,9 +1,7 @@
 (() => {
 'use strict';
-const PROJECT_URL='https://dzdciuqkqixwutvtfotj.supabase.co';
-const PUBLISHABLE_KEY='sb_publishable_ZErMMEhxPlldeMNGbyEVFA_SdGUmQjF';
-const STAFF_AUTH_STORAGE_KEY=window.leogoStaffAuthStorageKey||'leogo-staff-auth-v2';
-const client=window.leogoAdminDb||window.supabase?.createClient(PROJECT_URL,PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,storageKey:STAFF_AUTH_STORAGE_KEY}});
+// Fail closed if the verified Admin client could not initialize.
+const client=window.leogoAdminDb;
 if(!client)return;
 const $=(s,r=document)=>r.querySelector(s);
 const $$=(s,r=document)=>[...r.querySelectorAll(s)];
