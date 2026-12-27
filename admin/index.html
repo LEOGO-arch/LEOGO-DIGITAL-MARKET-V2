@@ -91,7 +91,7 @@
         <span class="nav-label">CONTROL CENTER</span>
         <button class="active" data-admin-view="dashboard"><i>▦</i><span>Dashboard</span></button>
         <button data-admin-view="approvals"><i>✓</i><span>Approval Center</span><em id="sidebarApprovalCount">0</em></button>
-        <button data-admin-view="orders"><i>▤</i><span>Orders</span><em id="sidebarOrderCount">0</em></button><button data-admin-view="assisted"><i>📝</i><span>Assisted Shopping</span><em id="sidebarAssistedShoppingCount">0</em></button>
+        <button data-admin-view="orders"><i>▤</i><span>Orders</span><em id="sidebarOrderCount">0</em></button><button data-admin-view="weekendshopping"><i>🛒</i><span>Weekend Shopping</span></button><button data-admin-view="assisted"><i>📝</i><span>Assisted Shopping</span><em id="sidebarAssistedShoppingCount">0</em></button>
         <button data-admin-view="flashsales"><i>⚡</i><span>Flash Sales</span><em id="sidebarFlashSaleCount">0</em></button>
         <button data-admin-view="marketday"><i>📅</i><span>Market Day &amp; Free Delivery</span></button>
         <button data-admin-view="aftersales"><i>↺</i><span>Aftersales</span><em id="sidebarAftersalesCount">0</em></button>
@@ -233,6 +233,7 @@
         <div class="approval-safety-note">Financial requests are reviewed one at a time. Approving a queue item updates its existing source workflow and is recorded in the Admin Audit Log.</div>
       </section>
 
+      <section class="admin-panel" data-admin-panel="weekendshopping"><div class="section-head"><div><span>ORDERS</span><h2>Weekend Shopping</h2><p>Manage instalment collections, current prices, verified receipts and refunds.</p></div></div></section>
       <section class="admin-panel" data-admin-panel="orders">
         <div class="section-head">
           <div><span>ORDERS</span><h2>Order Management</h2><p>Open an order to review the exact items and variants, customer delivery details, Seller preparation, payment verification and LEOGO rider assignment.</p></div>
@@ -1993,8 +1994,9 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="../js/assisted-shopping-pdf.js?v=assisted-three-documents-20261016" defer></script>
   <script src="../js/seasonal-themes.js?v=3" defer></script>
-  <script src="admin.js?v=admin-window-session-20261227" defer></script>
+  <script src="admin.js?v=weekend-live-controls-20261227" defer></script>
 <script src="protected-startup.js?v=auth-init-20261223" defer></script>
+<script src="weekend-shopping-staging.js?v=weekend-live-controls-20261227" defer></script>
   <script src="seasonal-schedules.js?v=1" defer></script>
   <script src="return-policy-editor.js?v=admin-policy-v1" defer></script>
 <script src="payment-verification-proof.js?v=service-workflow-safety-20261226" defer></script>
