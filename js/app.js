@@ -117,6 +117,8 @@
   } catch {
     testCart = [];
   }
+  // Weekend Shopping gets only product IDs and quantities, never browser prices.
+  window.leogoWeekendCartSnapshot=()=>testCart.map(item=>({productId:item.productId,variantId:item.variantId||null,quantity:item.quantity,sourceType:item.sourceType}));
   const cartItemSource=(item)=>item?.sourceType==='health_medicine'?'health_medicine':'seller';
   const cartHasSource=(source)=>testCart.some((item)=>cartItemSource(item)===source);
   // Local estimates require a known Seller origin matching the buyer.
