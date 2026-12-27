@@ -2096,10 +2096,15 @@
   const syncHealthPrescriptionPanel=()=>{
     const required=healthCartRequiresPrescription();
     if(healthPrescriptionPanel)healthPrescriptionPanel.hidden=!required;
-    if(healthPrescriptionFile)healthPrescriptionFile.required=false;
-    if(!required){rxReview=null;if(healthPrescriptionFile)healthPrescriptionFile.value='';}
-    if(rxSubmit)rxSubmit.disabled=rxSubmitting||Boolean(required&&rxMatch()&&['pending','approved'].includes(rxReview.status));
-    if(!required&&healthPrescriptionFileName)healthPrescriptionFileName.textContent='PDF, JPG, PNG or WEBP · maximum 8 MB';
+    if(healthPrescriptionFile){healthPrescriptionFile.required=false;healthPrescriptionFile.disabled=!required;}
+    const reviewChanged=rxReview&&(rxReview.key!==rxKey()||rxReview.owner!==rxOwner());
+    if(!required||reviewChanged){
+      rxReview=null;
+      if(healthPrescriptionFile)healthPrescriptionFile.value='';
+      if(healthPrescriptionFileName)healthPrescriptionFileName.textContent='PDF, JPG, PNG or WEBP · maximum 8 MB';
+      if(rxStatusNode)rxStatusNode.textContent='Submit your prescription before payment.';
+    }
+    if(rxSubmit)rxSubmit.disabled=!required||rxSubmitting||Boolean(rxMatch()&&['pending','approved'].includes(rxReview.status));
   };
   const reviewMessage=message=>{if(rxStatusNode)rxStatusNode.textContent=message;};
   const refreshRxReview=async()=>{
@@ -2113,13 +2118,14 @@
     syncHealthPrescriptionPanel();updateCheckoutReadiness();return rxCurrent();
   };
   rxRefresh?.addEventListener('click',async()=>{
+    if(!healthCartRequiresPrescription())return;
     if(!rxOwner()){window.leogoAuth?.requireLogin?.('Sign in to review your prescription request.');return;}
     rxRefresh.disabled=true;
     try{await refreshRxReview();}catch(error){rxReview=null;reviewMessage(error.message||'Review could not load. Do not pay.');updateCheckoutReadiness();}
     finally{rxRefresh.disabled=false;}
   });
   rxSubmit?.addEventListener('click',async()=>{
-    if(rxSubmitting)return;
+    if(rxSubmitting||!healthCartRequiresPrescription())return;
     if(!rxOwner()){window.leogoAuth?.requireLogin?.('Sign in before submitting your private prescription.');return;}
     const file=healthPrescriptionFile?.files?.[0];
     if(!file){reviewMessage('Select your doctor prescription first.');return;}
@@ -2433,7 +2439,7 @@
     const detailsComplete = requiredFields.every((field) => field && field.value.trim() !== '') && validShippingPhone;
     const cartReady = typeof testCart !== 'undefined' && testCart.length > 0;
     const healthPrescriptionHold=cartReady&&healthCartRequiresPrescription()&&!rxCurrent();
-    if(cartReady&&healthCartRequiresPrescription())syncHealthPrescriptionPanel();
+    syncHealthPrescriptionPanel();
     const ready = detailsComplete && cartReady && !healthPrescriptionHold;
     if (continueToPayment) {
       continueToPayment.disabled = !ready;
