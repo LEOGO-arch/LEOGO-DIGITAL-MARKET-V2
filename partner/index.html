@@ -1168,7 +1168,7 @@
 
         <section class="accommodation-view active" data-accommodation-content="overview">
           <section class="panel">
-            <div class="section-title"><span>APPROVED PROVIDER</span><h3>Accommodation Provider Dashboard</h3><p>Your provider account is verified. Property, room, booking, availability, earnings and settlement tools are being connected in the next build stage without changing this approved registration.</p></div>
+            <div class="section-title"><span>APPROVED PROVIDER</span><h3>Accommodation Provider Dashboard</h3><p>Your provider account is verified. Manage listings, reservations, room availability, completed-stay earnings and verified payouts.</p></div>
             <div class="seller-metrics">
               <article><span>Properties</span><strong id="accommodationPropertyMetric">0</strong><small>Registered properties</small></article>
               <article><span>Bookings</span><strong id="accommodationBookingMetric">0</strong><small>Accommodation requests</small></article>
@@ -1284,7 +1284,7 @@
                 <option value="rejected">Rejected</option>
                 <option value="completed">Completed</option>
                 <option value="cancelled_by_customer">Cancelled by customer</option>
-                <option value="cancelled_by_host">Cancelled by property</option>
+                <option value="cancelled_by_host">Cancelled by property</option><option value="expired">Expired</option>
               </select>
               <button id="refreshAccommodationBookings" type="button" class="secondary">↻ Refresh</button>
             </div>
@@ -1301,7 +1301,7 @@
                   <option value="rejected">Rejected</option>
                   <option value="completed">Completed</option>
                   <option value="cancelled_by_customer">Cancelled by customer</option>
-                  <option value="cancelled_by_host">Cancelled by property</option>
+                  <option value="cancelled_by_host">Cancelled by property</option><option value="expired">Expired</option>
                 </select></label>
                 <button id="downloadAccommodationBookingReport" type="button">Download PDF Report</button>
               </div>
@@ -1311,9 +1311,9 @@
             <p id="accommodationBookingStatus" class="status"></p>
           </section>
         </section>
-        <section class="accommodation-view" data-accommodation-content="availability"><section class="panel"><div class="section-title"><span>CALENDAR</span><h3>Availability Calendar</h3><p>Room/unit availability, blocked dates and confirmed bookings will be managed here.</p></div></section></section>
-        <section class="accommodation-view" data-accommodation-content="earnings"><section class="panel"><div class="section-title"><span>EARNINGS</span><h3>Accommodation Earnings</h3><p>Completed-stay earnings and LEOGO commission reporting will be connected after the booking workflow.</p></div></section></section>
-        <section class="accommodation-view" data-accommodation-content="settlements"><section class="panel"><div class="section-title"><span>SETTLEMENTS</span><h3>Accommodation Payouts</h3><p>Approved payout accounts, payout requests and Admin-initiated settlements will use the same Partner settlement standard already used elsewhere in LEOGO.</p></div></section></section>
+        <section class="accommodation-view" data-accommodation-content="availability"><section class="panel"><div class="section-title"><span>CALENDAR</span><h3>Availability Calendar</h3><p>Block inventory for walk-in guests, maintenance or external bookings. Existing LEOGO reservations are protected.</p></div><form id="accommodationBlockForm" class="form-grid"><label>Room / unit<select id="accommodationBlockUnit" required></select></label><label>From<input id="accommodationBlockStart" type="date" required></label><label>Until (checkout date)<input id="accommodationBlockEnd" type="date" required></label><label>Rooms unavailable<input id="accommodationBlockQuantity" type="number" min="1" step="1" required></label><label class="wide">Reason<input id="accommodationBlockReason" maxlength="300" required></label><button type="submit">Block rooms</button></form><p id="accommodationAvailabilityStatus" class="status" role="status"></p><div id="accommodationBlockList"></div><h4>Upcoming reservations</h4><div id="accommodationReservationList"></div></section></section>
+        <section class="accommodation-view" data-accommodation-content="earnings"><section class="panel"><div class="section-title"><span>EARNINGS</span><h3>Accommodation Earnings</h3><p>Only verified paid stays confirmed completed by customers are eligible for earnings.</p></div><div id="accommodationEarningsSummary" class="form-grid"></div><div id="accommodationEarningsList"></div></section></section>
+        <section class="accommodation-view" data-accommodation-content="settlements"><section class="panel"><div class="section-title"><span>SETTLEMENTS</span><h3>Accommodation Payouts</h3><p>Register a verified hotel M-Pesa payout account. LEOGO records each independently verified hotel payout after customer-confirmed completion; nothing is transferred automatically.</p></div><form id="accommodationPayoutForm" class="form-grid"><label>Registered M-Pesa name<input id="accommodationPayoutName" required maxlength="120"></label><label>M-Pesa phone<input id="accommodationPayoutPhone" type="tel" required></label><button type="submit">Submit payout account for approval</button></form><p id="accommodationPayoutStatus" class="status" role="status"></p><div id="accommodationPayoutList"></div><div id="accommodationSettlementList"></div></section></section>
         <section class="accommodation-view accommodation-subscription-view" data-accommodation-content="subscription">
           <div data-partner-subscription-slot>
             <div class="empty-card">Loading Accommodation Provider subscription details…</div>
@@ -1932,7 +1932,7 @@
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" defer></script>
 <script src="taxonomy.js?v=taxonomy-5" defer></script>
 <script src="../js/public-image-optimization.js?v=1" defer></script>
-<script src="partner.js?v=seller-group-atomic-20261227" defer></script>
+<script src="partner.js?v=accommodation-lifecycle-20261228" defer></script>
 <script src="draft-recovery.js?v=seller-product-form-20261223" defer></script>
 <script src="market-day.js?v=market-day-v1" defer></script>
 <script src="health.js?v=health-review-phase2-20261223" defer></script>

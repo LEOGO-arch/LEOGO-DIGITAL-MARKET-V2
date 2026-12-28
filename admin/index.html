@@ -1068,8 +1068,11 @@
           <div class="card-head"><div><span>ACCOMMODATION PROVIDERS</span><h3>Provider Accounts</h3><p>View application details after approval, inspect verification records and suspend or reactivate provider accounts.</p></div><button id="refreshAccommodationProviders" class="primary-button" type="button">↻ Refresh Providers</button></div>
           <div class="responsive-table"><table><thead><tr><th>Provider</th><th>Contact</th><th>Location</th><th>Status</th><th>Properties</th><th>Bookings</th><th>Action</th></tr></thead><tbody id="accommodationProviderTableBody"><tr><td colspan="7">Loading Accommodation Providers…</td></tr></tbody></table></div>
         </section>
+        <section class="content-card"><div class="card-head"><div><span>ACCOMMODATION FINANCE</span><h3>Live Collection Control</h3><p>Only Super Admin can activate accommodation collections to the existing official LEOGO Till. Pausing does not stop reconciliation of existing receipts.</p></div></div><div id="adminAccommodationCollectionControl">Loading collection control…</div></section>
+        <section class="content-card"><div class="card-head"><div><span>ACCOMMODATION SETTLEMENTS</span><h3>Hotel payout account approvals</h3><p>Independently verify the registered name and M-Pesa number before approving an account.</p></div></div><div id="adminAccommodationPayoutAccounts">Loading payout accounts…</div></section>
+        <section class="content-card"><div class="card-head"><div><span>ACCOMMODATION REVIEWS</span><h3>Review moderation</h3><p>Only reviews from verified completed stays can be submitted.</p></div></div><div id="adminAccommodationReviews">Loading reviews…</div></section>
         <section class="content-card">
-          <div class="card-head"><div><span>ACCOMMODATION BOOKINGS</span><h3>Customer Booking Requests</h3><p>All customer hotel and accommodation requests. Pending requests remain visible until the property responds.</p></div><button id="refreshAccommodationBookingsAdmin" class="primary-button" type="button">↻ Refresh Bookings</button></div>
+          <div class="card-head"><div><span>ACCOMMODATION BOOKINGS</span><h3>Customer Booking Requests</h3><p>Verify actual receipts before check-in, reconcile cancellations, and settle only completed, customer-confirmed stays. Historical quotes are not verified revenue.</p></div><button id="refreshAccommodationBookingsAdmin" class="primary-button" type="button">↻ Refresh Bookings</button></div>
           <div class="responsive-table"><table><thead><tr><th>Booking</th><th>Provider / Property</th><th>Guest</th><th>Stay</th><th>Room / Rate</th><th>Financials</th><th>Status</th><th>Action</th></tr></thead><tbody id="adminAccommodationBookingBody"><tr><td colspan="8">Loading Accommodation Bookings…</td></tr></tbody></table></div>
         </section>
       </section>
@@ -1994,7 +1997,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="../js/assisted-shopping-pdf.js?v=assisted-three-documents-20261016" defer></script>
   <script src="../js/seasonal-themes.js?v=3" defer></script>
-  <script src="admin.js?v=weekend-live-controls-20261227" defer></script>
+  <script src="admin.js?v=accommodation-lifecycle-20261228" defer></script>
 <script src="protected-startup.js?v=auth-init-20261223" defer></script>
 <script src="weekend-shopping-staging.js?v=weekend-live-controls-20261227" defer></script>
   <script src="seasonal-schedules.js?v=1" defer></script>

@@ -3998,14 +3998,17 @@ function accommodationViewDescription(view){
 }
 function openAccommodationView(view='overview'){
   const approved=accommodationProvider?.verification_status==='approved';
-  const allowed=approved?['overview','properties','bookings','availability','earnings','settlements','subscription','notifications','profile']:['overview','subscription','notifications','profile'];
+  const allowed=approved?['overview','properties','bookings','availability','earnings','settlements','subscription','notifications','profile']:accommodationProvider?.verification_status==='suspended'?['overview','bookings','earnings','notifications','profile']:['overview','subscription','notifications','profile'];
   const resolved=allowed.includes(view)?view:'overview';
   $$('[data-accommodation-content]').forEach(panel=>panel.classList.toggle('active',panel.dataset.accommodationContent===resolved));
-  $$('[data-accommodation-view]').forEach(button=>button.classList.toggle('active',button.dataset.accommodationView===resolved));
+  $('[data-accommodation-view]').forEach(button=>{button.hidden=!allowed.includes(button.dataset.accommodationView);button.classList.toggle('active',button.dataset.accommodationView===resolved);});
   if($('#accommodationViewDescription'))$('#accommodationViewDescription').textContent=accommodationViewDescription(resolved);
   closeAccommodationSidebar();
   if(resolved==='properties')loadAccommodationCatalogue().catch(error=>status($('#accommodationCatalogueStatus'),error?.message||'Accommodation listings could not load.','error'));
   if(resolved==='bookings')loadAccommodationBookings().catch(error=>status($('#accommodationBookingStatus'),error?.message||'Accommodation bookings could not load.','error'));
+  if(resolved==='availability')loadAccommodationAvailability().catch(error=>status($('#accommodationAvailabilityStatus'),error.message,'error'));
+  if(resolved==='earnings')loadAccommodationBookings().catch(error=>console.warn('Accommodation earnings load failed',error));
+  if(resolved==='settlements')loadAccommodationPayouts().catch(error=>status($('#accommodationPayoutStatus'),error.message,'error'));
   if(resolved==='subscription')mountPartnerSubscription('accommodation',accommodationDashboard).catch(error=>console.warn('Accommodation subscription refresh failed:',error));
   if(resolved==='notifications')loadAccommodationNotifications().catch(error=>console.warn('Accommodation notifications refresh failed:',error));
 }
@@ -4399,7 +4402,7 @@ function downloadAccommodationGuestPdf(item){
 
   const fields=[
     ['Booking reference',item.booking_reference],
-    ['Booking status',accommodationBookingStatusLabel(item.booking_status)],
+    ['Booking status',accommodationBookingStatusLabel(item.booking_status)],['Payment status',String(item.payment_status||'legacy_unverified').replaceAll('_',' ')],
     ['Guest name',item.guest_name],
     ['Guest phone',item.guest_phone],
     ['Property',item.property_name],
@@ -4525,9 +4528,10 @@ function downloadAccommodationBookingReport(){
   const to=$('#accommodationReportTo').value;
   const basis=$('#accommodationReportDateBasis').value;
   const wantedStatus=$('#accommodationReportStatus').value;
-  const hotelBookingValue=rows.reduce((sum,item)=>sum+Number(item.hotel_booking_amount_kes ?? item.total_amount_kes ?? 0),0);
-  const hotelCommission=rows.reduce((sum,item)=>sum+Number(item.hotel_commission_kes||0),0);
-  const hotelNet=rows.reduce((sum,item)=>sum+Number(item.hotel_net_amount_kes ?? item.hotel_booking_amount_kes ?? item.total_amount_kes ?? 0),0);
+  const earnedRows=rows.filter(item=>item.booking_status==='completed'&&item.payment_status==='verified'&&item.customer_confirmed_at);
+  const hotelBookingValue=earnedRows.reduce((sum,item)=>sum+Number(item.hotel_booking_amount_kes ?? item.total_amount_kes ?? 0),0);
+  const hotelCommission=earnedRows.reduce((sum,item)=>sum+Number(item.hotel_commission_kes||0),0);
+  const hotelNet=earnedRows.reduce((sum,item)=>sum+Number(item.hotel_net_amount_kes ?? item.hotel_booking_amount_kes ?? item.total_amount_kes ?? 0),0);
   const accepted=rows.filter(item=>['accepted','completed'].includes(item.booking_status)).length;
 
   const doc=new Pdf({orientation:'landscape',unit:'mm',format:'a4'});
@@ -4549,9 +4553,9 @@ function downloadAccommodationBookingReport(){
   const metrics=[
     ['Bookings',rows.length],
     ['Accepted / completed',accepted],
-    ['Hotel booking value',money(hotelBookingValue)],
+    ['Verified stay value',money(hotelBookingValue)],
     ['LEOGO commission',money(hotelCommission)],
-    ['Hotel net value',money(hotelNet)]
+    ['Earned hotel net',money(hotelNet)]
   ];
   let mx=12;
   metrics.forEach(([label,value])=>{
@@ -4574,7 +4578,7 @@ function accommodationBookingStatusLabel(value){
     rejected:'Rejected',
     cancelled_by_customer:'Cancelled by customer',
     cancelled_by_host:'Cancelled by property',
-    completed:'Completed'
+    completed:'Completed',expired:'Expired'
   }[value]||String(value||'').replaceAll('_',' ');
 }
 function renderAccommodationBookings(){
@@ -4595,27 +4599,67 @@ function renderAccommodationBookings(){
         '<div><small>Rate</small><strong>'+escapeHtml(item.rate_name||'Room rate')+'</strong><span>'+money(item.nightly_price_kes)+'/night</span></div>'+
         '<div><small>Hotel booking</small><strong>'+money(item.hotel_booking_amount_kes ?? item.total_amount_kes)+'</strong><span>Before LEOGO commission</span></div>'+
         '<div><small>LEOGO commission ('+Number(item.hotel_commission_percent||0)+'%)</small><strong>'+money(item.hotel_commission_kes||0)+'</strong><span>Deducted from hotel amount</span></div>'+
-        '<div><small>Hotel net</small><strong>'+money(item.hotel_net_amount_kes ?? item.hotel_booking_amount_kes ?? item.total_amount_kes)+'</strong><span>Amount due to property</span></div>'+
-        '<div><small>Customer service fee ('+Number(item.customer_service_fee_percent||0)+'%)</small><strong>'+money(item.customer_service_fee_kes||0)+'</strong><span>Paid on top by customer</span></div>'+
+        '<div><small>Hotel net</small><strong>'+money(item.hotel_net_amount_kes ?? item.hotel_booking_amount_kes ?? item.total_amount_kes)+'</strong><span>Quoted hotel net; payable only after verified completed stay</span></div>'+
+        '<div><small>Customer service fee ('+Number(item.customer_service_fee_percent||0)+'%)</small><strong>'+money(item.customer_service_fee_kes||0)+'</strong><span>Quoted customer fee</span></div>'+
         '<div><small>Customer total</small><strong>'+money(item.customer_total_kes ?? item.total_amount_kes)+'</strong><span>Requested '+escapeHtml(formatDate(item.created_at))+'</span></div>'+
       '</div>'+
       (item.special_requests?'<p><strong>Special request:</strong> '+escapeHtml(item.special_requests)+'</p>':'')+
       (item.host_response?'<p><strong>Your response:</strong> '+escapeHtml(item.host_response)+'</p>':'')+
-      (item.booking_status==='pending_host'
+      '<p><strong>Payment:</strong> '+escapeHtml(String(item.payment_status||'legacy_unverified').replaceAll('_',' '))+(item.checked_in_at?' · Checked in':'')+(item.checked_out_at?' · Checked out':'')+(item.customer_confirmed_at?' · Customer confirmed':'')+(item.settled_at?' · Settled':'')+'</p>'+
+      (item.booking_status==='pending_host'&&accommodationProvider?.verification_status==='approved'
         ? '<div class="accommodation-provider-booking-actions"><button type="button" data-accommodation-booking-action="accept" data-accommodation-booking-id="'+escapeHtml(item.id)+'">Accept Booking</button><button type="button" class="danger" data-accommodation-booking-action="reject" data-accommodation-booking-id="'+escapeHtml(item.id)+'">Reject</button></div>'
         : ['accepted','completed'].includes(item.booking_status)
           ? '<div class="accommodation-provider-booking-actions"><button type="button" data-accommodation-guest-pdf="'+escapeHtml(item.id)+'">Download Guest Details PDF</button></div>'
-          : '')+
+          : '')+accommodationStayActions(item)+
     '</article>'
   ).join('');
 }
 async function loadAccommodationBookings(){
-  if(!currentUser||accommodationProvider?.verification_status!=='approved')return;
-  const {data,error}=await client.rpc('accommodation_provider_list_bookings');
+  if(!currentUser||!['approved','suspended'].includes(accommodationProvider?.verification_status))return;
+  const owner=currentUser.id;
+  const {data,error}=await client.rpc('accommodation_provider_list_bookings_v2');
+  if(currentUser?.id!==owner)return;
   if(error)throw error;
   accommodationBookings=Array.isArray(data)?data:[];
   initializeAccommodationReportDates();
   renderAccommodationBookings();
+  renderAccommodationEarnings();
+}
+function accommodationStayActions(b){
+  const button=(action,label)=>'<button type="button" data-accommodation-stay-action="'+action+'" data-accommodation-stay-id="'+escapeHtml(b.id)+'">'+label+'</button>';
+  let s='';
+  if(['pending_host','accepted'].includes(b.booking_status)&&!b.checked_in_at&&b.payment_status!=='legacy_unverified')s+=button('cancel','Cancel reservation');
+  if(b.booking_status==='accepted'&&b.payment_status==='verified'){
+    if(!b.checked_in_at)s+=button('check_in','Record guest check-in');
+    else if(!b.checked_out_at)s+=button('check_out','Record guest checkout');
+  }
+  return s?'<div class="accommodation-provider-booking-actions">'+s+'</div>':'';
+}
+async function manageAccommodationStay(button){
+  if(button.disabled)return;const action=button.dataset.accommodationStayAction;
+  let reason=null;
+  if(action==='cancel'){reason=window.prompt('Reason for cancelling the reservation (paid bookings require refund review):','');if(!reason)return;}
+  if(!window.confirm(action==='check_in'?'Confirm the guest physically checked in?':action==='check_out'?'Confirm the guest physically checked out?':'Cancel this reservation?'))return;
+  button.disabled=true;try{const {error}=await client.rpc('accommodation_manage_stay',{p_booking_id:button.dataset.accommodationStayId,p_action:action,p_notes:reason});if(error)throw error;await loadAccommodationBookings();status($('#accommodationBookingStatus'),'Booking updated.','success');}catch(error){status($('#accommodationBookingStatus'),error.message||'Could not update reservation.','error');}finally{button.disabled=false;}
+}
+function renderAccommodationEarnings(){
+ const rows=(accommodationBookings||[]).filter(b=>b.booking_status==='completed'&&b.payment_status==='verified'&&b.customer_confirmed_at);
+ const total=rows.reduce((sum,b)=>sum+Number(b.hotel_net_amount_kes||0),0),paid=rows.filter(b=>b.settled_at).reduce((sum,b)=>sum+Number(b.hotel_net_amount_kes||0),0),commission=rows.reduce((sum,b)=>sum+Number(b.hotel_commission_kes||0),0);
+ const target=$('#accommodationEarningsSummary');if(target)target.innerHTML='<p>Earned hotel net: <strong>'+money(total)+'</strong></p><p>Commission: <strong>'+money(commission)+'</strong></p><p>Settled: <strong>'+money(paid)+'</strong></p><p>Unsettled: <strong>'+money(total-paid)+'</strong></p>';
+ const html=rows.map(b=>'<p><strong>'+escapeHtml(b.booking_reference)+'</strong> · '+money(b.hotel_net_amount_kes)+' · '+(b.settled_at?'Settled — '+escapeHtml(b.settlement_reference||''):'Awaiting Admin settlement')+'</p>').join('')||'<p>No verified completed stays yet.</p>';
+ for(const id of ['accommodationEarningsList','accommodationSettlementList'])if($('#'+id))$('#'+id).innerHTML=html;
+}
+async function loadAccommodationPayouts(){
+ const owner=currentUser?.id;if(!owner)return;const {data,error}=await client.rpc('accommodation_provider_payout_accounts');if(currentUser?.id!==owner)return;if(error)throw error;
+ const target=$('#accommodationPayoutList');if(target)target.innerHTML=(data||[]).map(a=>'<p><strong>'+escapeHtml(a.account_name)+'</strong> · '+escapeHtml(a.phone)+' · '+escapeHtml(a.status)+'</p>').join('')||'<p>No payout account submitted.</p>';
+ await loadAccommodationBookings();
+}
+async function loadAccommodationAvailability(){
+ const owner=currentUser?.id;if(!owner)return;await Promise.all([loadAccommodationCatalogue(),loadAccommodationBookings()]);if(currentUser?.id!==owner)return;
+ const select=$('#accommodationBlockUnit'),units=(accommodationCatalogue||[]).flatMap(p=>(p.units||[]).map(u=>({...u,property_name:p.property_name})));if(select)select.innerHTML=units.map(u=>'<option value="'+escapeHtml(u.id)+'">'+escapeHtml(u.property_name+' · '+u.unit_name)+'</option>').join('');
+ const {data,error}=await client.rpc('accommodation_provider_list_blocks');if(currentUser?.id!==owner)return;if(error)throw error;
+ if($('#accommodationBlockList'))$('#accommodationBlockList').innerHTML=(data||[]).map(b=>'<p>'+escapeHtml(b.property_name+' · '+b.unit_name)+' · '+escapeHtml(b.start_date)+' → '+escapeHtml(b.end_date)+' · '+Number(b.quantity)+' blocked · '+escapeHtml(b.reason)+' <button type="button" data-release-accommodation-block="'+escapeHtml(b.id)+'">Release</button></p>').join('')||'<p>No current manual availability blocks.</p>';
+ if($('#accommodationReservationList'))$('#accommodationReservationList').innerHTML=(accommodationBookings||[]).filter(b=>['pending_host','accepted'].includes(b.booking_status)&&!b.checked_out_at&&String(b.check_out)>=accommodationDateKeyInNairobi(new Date().toISOString())).map(b=>'<p>'+escapeHtml(b.room_name)+' · '+escapeHtml(b.check_in)+' → '+escapeHtml(b.check_out)+' · '+escapeHtml(accommodationBookingStatusLabel(b.booking_status))+'</p>').join('')||'<p>No active reservations.</p>';
 }
 async function respondAccommodationBooking(button){
   const bookingId=button.dataset.accommodationBookingId;
@@ -4750,12 +4794,12 @@ function renderAccommodationProvider(){
   }
   const state=String(accommodationProvider.verification_status||'pending');
   const rows=accommodationSummaryRows();
-  if(state==='approved'){
+  if(['approved','suspended'].includes(state)){
     accommodationDashboard.hidden=false;
     $('#accommodationSidebarBusiness').textContent=accommodationProvider.business_name||'Accommodation Provider';
-    $('#accommodationSidebarStatus').textContent='APPROVED';
+    $('#accommodationSidebarStatus').textContent=state.toUpperCase();
     $('#accommodationDashboardBusiness').textContent=accommodationProvider.business_name||'Accommodation Dashboard';
-    $('#accommodationAccountMetric').textContent='Approved';
+    $('#accommodationAccountMetric').textContent=state==='approved'?'Approved':'Suspended — existing stays only';
     $('#accommodationProfileSummary').innerHTML=rows.map(([label,value])=>'<div><small>'+escapeHtml(label)+'</small><strong>'+escapeHtml(value||'—')+'</strong></div>').join('');
     openAccommodationView('overview');
     return;
@@ -4793,7 +4837,7 @@ async function loadAccommodationProvider(){
       const propertyIds=accommodationCatalogue.map(row=>row.id);
       if($('#accommodationPropertyMetric'))$('#accommodationPropertyMetric').textContent=propertyIds.length;
       if($('#accommodationBookingMetric'))$('#accommodationBookingMetric').textContent=String((accommodationBookings||[]).length);
-    }
+    }else if(accommodationProvider?.verification_status==='suspended')await loadAccommodationBookings();
   }catch(error){
     console.error('Accommodation Provider portal boot failed:',error);
     showAccommodationBoot(error?.message||'The Accommodation Provider dashboard could not finish loading.',true);
@@ -4806,6 +4850,7 @@ $('#refreshAccommodationCatalogue')?.addEventListener('click',()=>loadAccommodat
 $('#refreshAccommodationBookings')?.addEventListener('click',()=>loadAccommodationBookings().catch(error=>status($('#accommodationBookingStatus'),error?.message||'Could not refresh bookings.','error')));
 $('#accommodationBookingFilter')?.addEventListener('change',renderAccommodationBookings);
 $('#accommodationBookingList')?.addEventListener('click',(event)=>{
+  const stayButton=event.target.closest?.('[data-accommodation-stay-action]');if(stayButton){manageAccommodationStay(stayButton);return;}
   const actionButton=event.target.closest?.('[data-accommodation-booking-action]');
   if(actionButton){respondAccommodationBooking(actionButton);return;}
   const pdfButton=event.target.closest?.('[data-accommodation-guest-pdf]');
@@ -4814,6 +4859,9 @@ $('#accommodationBookingList')?.addEventListener('click',(event)=>{
     if(item)downloadAccommodationGuestPdf(item);
   }
 });
+$('#accommodationBlockForm')?.addEventListener('submit',async event=>{event.preventDefault();const btn=event.target.querySelector('[type=submit]');btn.disabled=true;try{const {error}=await client.rpc('accommodation_provider_block_dates',{p_unit_id:$('#accommodationBlockUnit').value,p_start:$('#accommodationBlockStart').value,p_end:$('#accommodationBlockEnd').value,p_quantity:Number($('#accommodationBlockQuantity').value),p_reason:$('#accommodationBlockReason').value.trim()});if(error)throw error;event.target.reset();await loadAccommodationAvailability();status($('#accommodationAvailabilityStatus'),'Room block saved.','success');}catch(e){status($('#accommodationAvailabilityStatus'),e.message,'error');}finally{btn.disabled=false;}});
+$('#accommodationBlockList')?.addEventListener('click',async event=>{const btn=event.target.closest('[data-release-accommodation-block]');if(!btn||!confirm('Release these rooms for booking?'))return;btn.disabled=true;try{const {error}=await client.rpc('accommodation_provider_release_block',{p_block_id:btn.dataset.releaseAccommodationBlock});if(error)throw error;await loadAccommodationAvailability();}catch(e){status($('#accommodationAvailabilityStatus'),e.message,'error');}finally{btn.disabled=false;}});
+$('#accommodationPayoutForm')?.addEventListener('submit',async event=>{event.preventDefault();const btn=event.target.querySelector('[type=submit]');btn.disabled=true;try{const {error}=await client.rpc('accommodation_provider_submit_payout_account',{p_name:$('#accommodationPayoutName').value.trim(),p_phone:$('#accommodationPayoutPhone').value.trim()});if(error)throw error;event.target.reset();await loadAccommodationPayouts();status($('#accommodationPayoutStatus'),'Account submitted for Admin verification.','success');}catch(e){status($('#accommodationPayoutStatus'),e.message,'error');}finally{btn.disabled=false;}});
 $('#downloadAccommodationBookingReport')?.addEventListener('click',downloadAccommodationBookingReport);
 $('#cancelAccommodationProperty')?.addEventListener('click',()=>{$('#accommodationPropertyForm').hidden=true;resetAccommodationPropertyForm();});
 $('#cancelAccommodationUnit')?.addEventListener('click',()=>{$('#accommodationUnitForm').hidden=true;});

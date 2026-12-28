@@ -114,7 +114,7 @@
       return;
     }
     elements.grid.innerHTML = sharedBanner + items.map((property) => {
-      const units = property.units || [];
+      const units = (property.units || []).filter(u=>!availableUnits||availableUnits.has(u.id));
       const minimum = units.length ? Math.min(...units.map((unit) => Number(unit.nightly_price_kes))) : 0;
       const image = safeImage(property.cover_image_url);
       const location = [property.public_location, property.town].filter(Boolean).join(', ');
@@ -137,14 +137,28 @@
     }).join('');
   };
 
-  const applyFilters = () => {
+  let availabilityVersion=0, availableUnits=null;
+  const applyFilters = async () => {
+    const version=++availabilityVersion;
+    const start=elements.checkIn?.value,end=elements.checkOut?.value;
+    availableUnits=null;
+    if(start&&end){
+      setMessage(elements.publicStatus,'Checking current room availability…');
+      try{
+        const {data,error}=await client.rpc('public_accommodation_available_units',{p_start:start,p_end:end,p_guests:Math.max(1,Number(elements.guests?.value||1))});
+        if(version!==availabilityVersion)return;
+        if(error)throw error;
+        availableUnits=new Set((data||[]).filter(u=>Number(u.available)>0).map(u=>u.unit_id));
+      }catch(error){if(version!==availabilityVersion)return;renderProperties([]);setMessage(elements.publicStatus,error.message||'Availability could not be checked. Please retry.','error');return;}
+    }
+    if(version!==availabilityVersion)return;
     const query = elements.location?.value.trim().toLowerCase() || '';
     const propertyType = elements.type?.value || '';
     const guestCount = Math.max(1, Number(elements.guests?.value || 1));
     const filtered = properties.filter((property) => {
       if (sharedAccommodationHostId && String(property.host_id||'') !== sharedAccommodationHostId) return false;
       const place = `${property.county} ${property.town} ${property.public_location} ${property.property_name}`.toLowerCase();
-      const hasUnit = (property.units || []).some((unit) => Number(unit.max_guests) >= guestCount);
+      const hasUnit = (property.units || []).some((unit) => Number(unit.max_guests) >= guestCount && (!availableUnits||availableUnits.has(unit.id)));
       return (!query || place.includes(query)) && (!propertyType || property.property_type === propertyType) && hasUnit;
     });
     renderProperties(filtered);
@@ -353,7 +367,8 @@
   };
 
   const openProperty = async (propertyId) => {
-    selectedProperty = properties.find((property) => property.id === propertyId);
+    const found=properties.find((property) => property.id === propertyId);
+    selectedProperty=found?{...found,units:(found.units||[]).filter(u=>!availableUnits||availableUnits.has(u.id))}:null;
     selectedUnit = null;
     if (!selectedProperty || !elements.modal) return;
     const image = safeImage(selectedProperty.cover_image_url);
@@ -395,7 +410,27 @@
     document.body.classList.add('accommodation-modal-open');
   };
 
+  let currentAccommodationBookings=[];
+  const bookingAction=(booking,action,label)=>'<button type="button" data-stay-booking="'+escapeHtml(booking.id)+'" data-stay-action="'+escapeHtml(action)+'">'+escapeHtml(label)+'</button>';
+  const bookingLifecycleHtml=(b)=>{
+    const state=b.payment_status||'legacy_unverified', pending=['pending_host','accepted'].includes(b.booking_status);
+    let actions='', copy='';
+    if(state==='legacy_unverified')copy='Historical booking: payment and completion require LEOGO reconciliation.';
+    else if(state==='verified')copy=b.booking_status==='completed'?(b.settled_at?'Stay completed.':'Stay completed and confirmed.'):(b.checked_out_at?'Property recorded checkout. Confirm that you received the stay.':b.checked_in_at?'Checked in.':'Payment verified; your stay is confirmed.');
+    else if(state==='refund_pending')copy='Refund requires LEOGO verification.';
+    else if(state==='refunded')copy='Refund verified.';
+    else if(state==='submitted')copy='Payment proof awaiting Admin verification. Do not pay again.';
+    else if(b.booking_status==='accepted')copy=b.collections_enabled?'Accepted; payment must be verified before the stay is confirmed.':'Accepted; accommodation payments are paused. Do not pay.';
+    else if(b.booking_status==='expired')copy='Reservation expired. If you already paid using LEOGO instructions, submit the receipt for reconciliation.';
+    if(b.booking_status==='accepted'&&['awaiting_payment','rejected'].includes(state)&&b.collections_enabled)actions+=bookingAction(b,'payment','View official payment details');
+    if(b.payment_instructions_issued&&['awaiting_payment','rejected'].includes(state)&&['accepted','expired','cancelled_by_customer','cancelled_by_host'].includes(b.booking_status))actions+=bookingAction(b,'proof','Submit existing payment receipt');
+    if(pending&&!b.checked_in_at&&state!=='legacy_unverified')actions+=bookingAction(b,'cancel','Cancel booking');
+    if(b.booking_status==='accepted'&&state==='verified'&&b.checked_out_at&&!b.customer_confirmed_at)actions+=bookingAction(b,'confirm_completed','Confirm completed stay');
+    if(b.booking_status==='completed'&&state==='verified'&&!b.review_submitted)actions+=bookingAction(b,'review','Review stay');
+    return '<p><strong>Payment: '+escapeHtml(statusLabel(state))+'</strong> · '+escapeHtml(copy)+'</p>'+(b.hold_expires_at&&pending&&state!=='verified'?'<p>Reservation held until '+escapeHtml(new Date(b.hold_expires_at).toLocaleString('en-KE',{timeZone:'Africa/Nairobi'}))+' EAT.</p>':'')+(b.cancellation_policy_snapshot?'<p>Cancellation policy: '+escapeHtml(b.cancellation_policy_snapshot)+'</p>':'')+'<div class="accommodation-booking-actions">'+actions+'</div><div data-stay-feedback></div>';
+  };
   const renderBookings = (bookings) => {
+    currentAccommodationBookings=bookings;
     if (elements.dashboardCount) elements.dashboardCount.textContent = String(bookings.length);
     if (!elements.bookingList) return;
     if (!bookings.length) {
@@ -405,7 +440,8 @@
     elements.bookingList.innerHTML = bookings.map((booking) => `<article class="accommodation-booking-card">
       <div class="accommodation-booking-card-head"><div><span>${escapeHtml(booking.booking_reference)}</span><h4>${escapeHtml(booking.property_name_snapshot)}</h4><small>${escapeHtml(booking.unit_name_snapshot)}</small></div><b class="status-${escapeHtml(booking.booking_status)}">${escapeHtml(statusLabel(booking.booking_status))}</b></div>
       <div class="accommodation-booking-facts"><span><small>Stay</small><strong>${escapeHtml(kenyaDate(booking.check_in))} – ${escapeHtml(kenyaDate(booking.check_out))}</strong></span><span><small>Guests</small><strong>${booking.guests}</strong></span><span><small>Room charge</small><strong>${money(booking.hotel_booking_amount_kes ?? booking.total_amount_kes)}</strong></span><span><small>LEOGO service fee (${Number(booking.customer_service_fee_percent||0)}%)</small><strong>${money(booking.customer_service_fee_kes||0)}</strong></span><span><small>Customer total</small><strong>${money(booking.customer_total_kes ?? booking.total_amount_kes)}</strong></span></div>
-      ${booking.host_response ? `<p>Property response: ${escapeHtml(booking.host_response)}</p>` : '<p>Waiting for the property to review this request.</p>'}
+      ${booking.host_response ? `<p>Property response: ${escapeHtml(booking.host_response)}</p>` : (booking.booking_status==='pending_host'?'<p>Waiting for the property to review this request.</p>':'')}
+      ${bookingLifecycleHtml(booking)}
     </article>`).join('');
   };
 
@@ -419,11 +455,7 @@
     }
     const userId = currentUser.id;
     try {
-      const { data, error } = await client
-        .from('accommodation_bookings')
-        .select('id,booking_reference,property_name_snapshot,unit_name_snapshot,check_in,check_out,nights,guests,hotel_booking_amount_kes,customer_service_fee_percent,customer_service_fee_kes,customer_total_kes,total_amount_kes,booking_status,host_response,created_at')
-        .eq('customer_id', userId)
-        .order('created_at', { ascending: false });
+      const { data, error } = await client.rpc('customer_list_accommodation_bookings_v2');
       if (version !== bookingLoadVersion || currentUser?.id !== userId) return;
       if (error) throw error;
       renderBookings(data || []);
@@ -445,6 +477,24 @@
     });
   });
 
+  elements.bookingList?.addEventListener('click',async event=>{
+    const button=event.target.closest('[data-stay-action]');if(!button||button.disabled)return;
+    const b=currentAccommodationBookings.find(x=>String(x.id)===button.dataset.stayBooking);if(!b)return;
+    const action=button.dataset.stayAction,feedback=button.closest('article')?.querySelector('[data-stay-feedback]'),owner=currentUser?.id;
+    let rpc,args;
+    if(action==='payment'){rpc='customer_accommodation_payment_details';args={p_booking_id:b.id};}
+    else if(action==='proof'){const reference=window.prompt('Enter the official M-Pesa receipt reference for the payment already made. Do not pay again.','');if(!reference)return;rpc='customer_accommodation_submit_payment';args={p_booking_id:b.id,p_reference:reference.trim()};}
+    else if(action==='cancel'){const reason=window.prompt('Reason for cancellation (a paid booking requires LEOGO refund reconciliation):','');if(!reason||!window.confirm('Cancel this booking?'))return;rpc='accommodation_manage_stay';args={p_booking_id:b.id,p_action:'cancel',p_notes:reason.trim()};}
+    else if(action==='confirm_completed'){if(!window.confirm('Confirm only if you completed this stay and received the accommodation.'))return;rpc='accommodation_manage_stay';args={p_booking_id:b.id,p_action:'confirm_completed',p_notes:null};}
+    else if(action==='review'){const raw=window.prompt('Rate your completed stay from 1 to 5:','');if(raw===null)return;const rating=Number(raw);if(!Number.isInteger(rating)||rating<1||rating>5){if(feedback)feedback.textContent='Enter a rating from 1 to 5.';return;}const comment=window.prompt('Optional review comment:','');if(comment===null)return;rpc='customer_submit_accommodation_review';args={p_booking_id:b.id,p_rating:rating,p_comment:comment};}
+    else return;
+    button.disabled=true;try{
+      const {data,error}=await client.rpc(rpc,args);if(owner!==currentUser?.id)return;if(error)throw error;
+      if(action==='payment'){
+        if(feedback){feedback.textContent='Pay '+money(data.amount_kes)+' to official LEOGO Till '+data.till_number+' ('+data.business_name+'). Pay by '+new Date(data.pay_by).toLocaleString('en-KE',{timeZone:'Africa/Nairobi'})+' EAT. Submit the receipt only after paying.';feedback.insertAdjacentHTML('beforeend',bookingAction(b,'proof','Submit payment receipt'));}
+      }else await loadBookings(auth.getUser());
+    }catch(error){if(owner===currentUser?.id&&feedback)feedback.textContent=error.message||'Operation could not be completed.';}finally{button.disabled=false;}
+  });
   elements.form?.addEventListener('submit', (event) => {
     event.preventDefault();
     applyFilters();
