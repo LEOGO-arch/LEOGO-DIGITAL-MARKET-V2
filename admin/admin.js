@@ -7613,6 +7613,86 @@
     globalStatus('Guest booking PDF downloaded.');
   };
 
+  const accommodationAdminActionButton=(item,action,label)=>'<button type="button" data-accommodation-admin-action="'+escapeHtml(action)+'" data-accommodation-admin-booking="'+escapeHtml(item.id)+'">'+escapeHtml(label)+'</button>';
+  const accommodationAdminActions=(b)=>{
+    let actions='';
+    if(b.payment_status==='submitted'){actions+=accommodationAdminActionButton(b,'verify','Verify received payment')+accommodationAdminActionButton(b,'reject','Reject evidence');}
+    if(b.payment_status==='refund_pending')actions+=accommodationAdminActionButton(b,'refund','Record verified full refund');
+    if(b.payment_status==='verified'&&b.booking_status==='completed'&&b.customer_confirmed_at&&!b.settled_at&&Number(b.hotel_net_amount_kes)>0)actions+=b.approved_payout_account?accommodationAdminActionButton(b,'settlement','Record verified hotel payout'):'<small>Approved hotel payout account required.</small>';
+    if(['pending_host','accepted'].includes(b.booking_status)&&!b.checked_in_at&&b.payment_status!=='legacy_unverified')actions+=accommodationAdminActionButton(b,'cancel','Cancel booking');
+    return actions;
+  };
+  const independentAccommodationTransferFields=(expectedAmount,description)=>{
+    const reference=window.prompt('Actual official transaction reference for '+description+':','');if(!reference)return null;
+    const raw=window.prompt('Actual amount on the independent receipt (expected '+formatMoney(expectedAmount)+'):','');if(raw===null||!raw.trim())return null;
+    const amount=Number(raw);if(!Number.isFinite(amount)||amount<=0)throw new Error('Enter a valid actual received or sent amount.');
+    const received=window.prompt('Actual receipt/transfer timestamp, including time zone (example 2026-12-28T09:15:00+03:00):','');
+    if(received===null)return null;
+    if(!/T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})$/.test(received)||!Number.isFinite(Date.parse(received)))throw new Error('Enter the actual timestamp with a time zone.');
+    return {reference:reference.trim(),amount,time:new Date(received).toISOString()};
+  };
+  const runAccommodationAdminAction=async button=>{
+    const b=(state.accommodationBookings||[]).find(x=>String(x.id)===button.dataset.accommodationAdminBooking);if(!b)return;
+    const action=button.dataset.accommodationAdminAction;let rpc,args;
+    try{
+      if(action==='verify'){
+        if(!b.receipt_destination?.till_number)throw new Error('No original payment destination. Reconcile manually.');
+        const e=independentAccommodationTransferFields(b.customer_total_kes,'booking '+b.booking_reference);if(!e)return;
+        const till=window.prompt('Actual receiving Till on the independent receipt (expected '+b.receipt_destination.till_number+'):','');
+        const payer=window.prompt('Actual original M-Pesa payer phone on the independent receipt:','');
+        if(!till||!payer)return;
+        rpc='admin_accommodation_review_payment';args={p_booking_id:b.id,p_decision:'verify',p_evidence:{reference:e.reference,amount:e.amount,received_at:e.time,till_number:till.trim(),payer_phone:payer.trim()}};
+      }else if(action==='reject'){
+        const notes=window.prompt('Reason for rejecting the submitted payment proof:','');if(!notes)return;rpc='admin_accommodation_review_payment';args={p_booking_id:b.id,p_decision:'reject',p_evidence:{notes}};
+      }else if(action==='refund'){
+        const e=independentAccommodationTransferFields(b.customer_total_kes,'completed refund to original payer '+(b.receipt_payer||''));if(!e)return;
+        const recipient=window.prompt('Actual recipient number on completed refund:','');if(!recipient)return;
+        rpc='admin_accommodation_complete_refund';args={p_booking_id:b.id,p_evidence:{reference:e.reference,amount:e.amount,sent_at:e.time,recipient_phone:recipient.trim()}};
+      }else if(action==='settlement'){
+        const payout=b.approved_payout_account;if(!payout)throw new Error('Approve the hotel payout account first.');
+        const e=independentAccommodationTransferFields(b.hotel_net_amount_kes,'completed hotel payout to '+payout.account_name+' · '+payout.phone);if(!e)return;
+        const recipient=window.prompt('Actual recipient phone on completed payout:','');const name=window.prompt('Actual registered recipient name on completed payout:','');if(!recipient||!name)return;
+        rpc='admin_accommodation_record_settlement';args={p_booking_id:b.id,p_account_id:payout.id,p_evidence:{reference:e.reference,amount:e.amount,sent_at:e.time,recipient_phone:recipient.trim(),recipient_name:name.trim()}};
+      }else if(action==='cancel'){
+        const reason=window.prompt('Cancellation reason; already paid bookings need refund reconciliation:','');if(!reason)return;
+        rpc='accommodation_manage_stay';args={p_booking_id:b.id,p_action:'cancel',p_notes:reason};
+      }else return;
+      if(!window.confirm('Record this verified accommodation action? This records evidence; it does not send funds.'))return;
+      await withButtonLock(button,'Saving…',async()=>{const {error}=await db.rpc(rpc,args);if(error)throw error;await loadAccommodationSummary();globalStatus('Accommodation action recorded.');});
+    }catch(error){globalStatus(friendlyError(error),'error');}
+  };
+  const loadAccommodationFinanceControls=async()=>{
+    const owner=state.user;
+    const rows=await Promise.all([db.rpc('admin_accommodation_collection_control'),db.rpc('admin_accommodation_payout_accounts'),db.rpc('admin_accommodation_list_reviews')]);
+    if(state.user!==owner)return;
+    const control=$('#adminAccommodationCollectionControl'),payout=$('#adminAccommodationPayoutAccounts'),reviews=$('#adminAccommodationReviews'),[ctrl,accounts,ratings]=rows;
+    if(control){
+      if(ctrl.error){control.textContent=friendlyError(ctrl.error);}
+      else{
+        const c=ctrl.data||{},till=c.current_official_till;
+        control.innerHTML='<p><strong>'+(c.ready?'Live collections enabled':c.enabled?'Collections configured but official Till unavailable — no new payments':'Live collections paused')+'</strong></p>'+(till?'<p>Existing official LEOGO Till: '+escapeHtml(till.till_number)+' · '+escapeHtml(till.business_name||till.name||'')+'</p>':'<p>No eligible active official Till.</p>')+(c.can_manage?(c.enabled?'<button type="button" data-accommodation-collection="pause">Pause collections</button>':till?'<button type="button" data-accommodation-collection="enable">Activate live collections</button>':''):'');
+        control.querySelector('[data-accommodation-collection]')?.addEventListener('click',async event=>{
+          const btn=event.currentTarget,enable=btn.dataset.accommodationCollection==='enable';
+          if(!confirm(enable?'Activate LIVE accommodation collection to the displayed official LEOGO Till? Only enable after physical readiness and payment reconciliation are confirmed.':'Pause new accommodation payments?'))return;
+          try{await withButtonLock(btn,'Saving…',async()=>{const {error}=await db.rpc('admin_set_accommodation_collections',{p_enabled:enable,p_account_id:enable?till.id:null});if(error)throw error;await loadAccommodationFinanceControls();globalStatus(enable?'Live accommodation collections activated.':'Accommodation collections paused.');});}catch(error){globalStatus(friendlyError(error),'error');}
+        });
+      }
+    }
+    if(payout){
+      if(accounts.error)payout.textContent='Settlement management permission required or accounts unavailable.';
+      else {payout.innerHTML=(accounts.data||[]).map(x=>'<p><strong>'+escapeHtml(x.business_name)+'</strong> · '+escapeHtml(x.account_name)+' · '+escapeHtml(x.phone)+' · '+escapeHtml(x.status)+(x.status==='pending'?' <button type="button" data-accommodation-account-review="approve" data-account="'+escapeHtml(x.id)+'">Verify & approve</button> <button type="button" data-accommodation-account-review="reject" data-account="'+escapeHtml(x.id)+'">Reject</button>':'')+'</p>').join('')||'<p>No payout accounts awaiting review.</p>';
+      payout.querySelectorAll('[data-accommodation-account-review]').forEach(btn=>btn.addEventListener('click',async()=>{const decision=btn.dataset.accommodationAccountReview;
+        let name=null,phone=null;if(decision==='approve'){name=prompt('Independently verified registered M-Pesa account name:','');phone=prompt('Independently verified registered phone:','');if(!name||!phone)return;}
+        if(!confirm('Record payout account '+decision+'?'))return;
+        try{await withButtonLock(btn,'Saving…',async()=>{const {error}=await db.rpc('admin_accommodation_review_payout_account',{p_account_id:btn.dataset.account,p_decision:decision,p_verified_name:name,p_verified_phone:phone});if(error)throw error;await loadAccommodationSummary();});}catch(e){globalStatus(friendlyError(e),'error');}
+      }));}
+    }
+    if(reviews){
+      if(ratings.error)reviews.textContent=friendlyError(ratings.error);
+      else{reviews.innerHTML=(ratings.data||[]).map(r=>'<p><strong>'+escapeHtml(r.property_name)+'</strong> · '+Number(r.rating)+'/5 · '+escapeHtml(r.comment||'')+' <button type="button" data-accommodation-review="approve" data-review-id="'+escapeHtml(r.id)+'">Approve</button> <button type="button" data-accommodation-review="reject" data-review-id="'+escapeHtml(r.id)+'">Reject</button></p>').join('')||'<p>No reviews awaiting moderation.</p>';
+      reviews.querySelectorAll('[data-accommodation-review]').forEach(btn=>btn.addEventListener('click',async()=>{try{await withButtonLock(btn,'Saving…',async()=>{const {error}=await db.rpc('admin_accommodation_review_rating',{p_review_id:btn.dataset.reviewId,p_decision:btn.dataset.accommodationReview});if(error)throw error;await loadAccommodationFinanceControls();});}catch(e){globalStatus(friendlyError(e),'error');}}));}
+    }
+  };
   const renderAccommodationBookings = () => {
     const target=$('#adminAccommodationBookingBody');
     if(!target)return;
@@ -7625,10 +7705,11 @@
         <td data-label="Guest"><strong>${escapeHtml(item.guest_name||'—')}</strong><small>${escapeHtml(item.guest_phone||'—')}</small></td>
         <td data-label="Stay"><strong>${escapeHtml(String(item.check_in||'—'))} → ${escapeHtml(String(item.check_out||'—'))}</strong><small>${Number(item.nights||0)} night(s) · ${Number(item.guests||0)} guest(s)</small></td>
         <td data-label="Room / Rate"><strong>${escapeHtml(item.room_category||'Room')} · ${escapeHtml(item.room_name||'Room')}</strong><small>${escapeHtml(item.rate_name||'Room rate')}</small></td>
-        <td data-label="Financials"><strong>Customer: ${formatMoney(item.customer_total_kes ?? item.total_amount_kes)}</strong><small>Hotel base ${formatMoney(item.hotel_booking_amount_kes ?? item.total_amount_kes)} · Hotel commission ${Number(item.hotel_commission_percent||0)}% = ${formatMoney(item.hotel_commission_kes||0)} · Service fee ${Number(item.customer_service_fee_percent||0)}% = ${formatMoney(item.customer_service_fee_kes||0)} · LEOGO ${formatMoney(item.leogo_revenue_kes||0)} · Hotel net ${formatMoney(item.hotel_net_amount_kes ?? item.hotel_booking_amount_kes ?? item.total_amount_kes)}</small></td>
-        <td data-label="Status"><span class="status-chip">${escapeHtml(String(item.booking_status||'').replaceAll('_',' '))}</span>${item.host_response?`<small>${escapeHtml(item.host_response)}</small>`:''}</td>
-        <td data-label="Action"><button type="button" class="accommodation-admin-pdf-button" data-admin-accommodation-guest-pdf="${escapeHtml(item.id)}">Download Guest PDF</button></td>
+        <td data-label="Financials"><strong>Quoted customer total: ${formatMoney(item.customer_total_kes ?? item.total_amount_kes)}</strong><small>Hotel base ${formatMoney(item.hotel_booking_amount_kes ?? item.total_amount_kes)} · Hotel commission ${Number(item.hotel_commission_percent||0)}% = ${formatMoney(item.hotel_commission_kes||0)} · Service fee ${Number(item.customer_service_fee_percent||0)}% = ${formatMoney(item.customer_service_fee_kes||0)} · LEOGO ${formatMoney(item.leogo_revenue_kes||0)} · Hotel net ${formatMoney(item.hotel_net_amount_kes ?? item.hotel_booking_amount_kes ?? item.total_amount_kes)}</small></td>
+        <td data-label="Status"><span class="status-chip">${escapeHtml(String(item.booking_status||'').replaceAll('_',' '))}</span><small>Payment: ${escapeHtml(String(item.payment_status||'legacy_unverified').replaceAll('_',' '))}${item.checked_in_at?' · Checked in':''}${item.checked_out_at?' · Checked out':''}${item.customer_confirmed_at?' · Customer confirmed':''}${item.settled_at?' · Settled':''}</small>${item.host_response?`<small>${escapeHtml(item.host_response)}</small>`:''}</td>
+        <td data-label="Action"><button type="button" class="accommodation-admin-pdf-button" data-admin-accommodation-guest-pdf="${escapeHtml(item.id)}">Download Guest PDF</button>${accommodationAdminActions(item)}</td>
       </tr>`).join(''):'<tr><td colspan="8">No Accommodation bookings yet.</td></tr>';
+    target.querySelectorAll('[data-accommodation-admin-action]').forEach(button=>button.addEventListener('click',()=>runAccommodationAdminAction(button)));
     Array.from(target.querySelectorAll('[data-admin-accommodation-guest-pdf]')).forEach((button)=>button.addEventListener('click',()=>{
       const item=state.accommodationBookings.find((row)=>String(row.id)===String(button.dataset.adminAccommodationGuestPdf));
       if(item)downloadAdminAccommodationGuestPdf(item);
@@ -7701,7 +7782,7 @@
     const [summaryResult,providersResult,bookingsResult] = await Promise.all([
       db.rpc('admin_accommodation_summary'),
       db.rpc('admin_list_accommodation_providers'),
-      db.rpc('admin_list_accommodation_bookings')
+      db.rpc('admin_list_accommodation_bookings_v2')
     ]);
     if(summaryResult.error)throw summaryResult.error;
     if(providersResult.error)throw providersResult.error;
@@ -7715,6 +7796,7 @@
     renderAccommodationProviders();
     renderAccommodationBookings();
     renderAdminNotifications();
+    await loadAccommodationFinanceControls();
   };
 
   const AUDIT_PAGE_SIZE=150;

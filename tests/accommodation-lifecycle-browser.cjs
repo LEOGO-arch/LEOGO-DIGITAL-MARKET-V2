@@ -1,0 +1,76 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {chromium}=require(process.env.LEOGO_PLAYWRIGHT_PATH||'playwright');
+const root=path.join(__dirname,'..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
+(async()=>{
+ const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+ try{
+  const errors=[],page=await browser.newPage({viewport:{width:390,height:844}});page.on('pageerror',e=>errors.push(e.message));
+  await page.setContent('<div id="bookingList"></div>');
+  const src=read('js/accommodation.js'),start=src.indexOf('  let currentAccommodationBookings=[];'),end=src.indexOf('  elements.form?.addEventListener',start);
+  assert.ok(start>=0&&end>start);
+  await page.evaluate(source=>{
+    window.calls=[];window.booking={id:'qa-booking',booking_reference:'QA-ACM',property_name_snapshot:'QA Hotel',unit_name_snapshot:'Room',check_in:'2026-12-29',check_out:'2026-12-30',guests:1,hotel_booking_amount_kes:1000,customer_service_fee_kes:30,customer_total_kes:1030,booking_status:'accepted',payment_status:'awaiting_payment',collections_enabled:false,hold_expires_at:'2026-12-29T15:00:00Z'};
+    window.prompt=()=> 'QAACCOMRECEIPT001';window.confirm=()=>true;
+    const client={rpc:async(name,args)=>{window.calls.push({name,args});if(name==='customer_list_accommodation_bookings_v2')return{data:[window.booking]};if(name==='customer_accommodation_payment_details'){window.booking.payment_instructions_issued=true;return{data:{amount_kes:1030,till_number:'999999',business_name:'QA LEOGO',pay_by:'2026-12-29T15:00:00Z'}};}if(name==='customer_accommodation_submit_payment'){window.booking.payment_status='submitted';return{data:{status:'submitted'}};}if(name==='accommodation_manage_stay'){window.booking.booking_status='completed';return{data:{status:'completed'}};}return{data:{}};}};
+    const elements={bookingList:document.querySelector('#bookingList')},auth={getUser:()=>({id:'qa-customer'})};let currentUser=null;const escapeHtml=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;'),money=x=>'KSh '+Number(x),kenyaDate=x=>x,statusLabel=x=>String(x).replaceAll('_',' ');
+    new Function('client','elements','auth','escapeHtml','money','kenyaDate','statusLabel','currentUser',source+'\nwindow.refreshStay=()=>loadBookings(auth.getUser());')(client,elements,auth,escapeHtml,money,kenyaDate,statusLabel,currentUser);
+    return window.refreshStay();
+  },src.slice(start,end));
+  assert.match(await page.locator('#bookingList').textContent(),/payments are paused/);
+  assert.equal(await page.locator('[data-stay-action=payment]').count(),0);
+  await page.evaluate(()=>{window.booking.collections_enabled=true;return window.refreshStay();});
+  await page.locator('[data-stay-action=payment]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-stay-feedback]').textContent.includes('999999'));
+  await page.locator('[data-stay-action=proof]').click();
+  await page.waitForFunction(()=>document.querySelector('#bookingList').textContent.includes('Do not pay again'));
+  assert.deepEqual(await page.evaluate(()=>window.calls.find(x=>x.name==='customer_accommodation_submit_payment').args),{p_booking_id:'qa-booking',p_reference:'QAACCOMRECEIPT001'});
+  await page.evaluate(()=>{window.booking.payment_status='verified';window.booking.checked_out_at='2026-12-30T10:00:00Z';window.booking.checked_in_at='2026-12-29T10:00:00Z';return window.refreshStay();});
+  await page.locator('[data-stay-action=confirm_completed]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-stay-action=review]'));
+  await page.evaluate(()=>{window.booking.payment_status='legacy_unverified';window.booking.booking_status='accepted';return window.refreshStay();});
+  assert.equal(await page.locator('[data-stay-action]').count(),0);
+  assert.match(await page.locator('#bookingList').textContent(),/Historical booking/);
+  const partner=await browser.newPage();partner.on('pageerror',e=>errors.push(e.message));
+  await partner.setContent('<div id="accommodationBookingList"></div><span id="accommodationBookingMetric"></span><div id="accommodationEarningsSummary"></div><div id="accommodationEarningsList"></div><div id="accommodationSettlementList"></div><p id="accommodationBookingStatus"></p>');
+  let p=read('partner/partner.js'),ps=p.indexOf('function accommodationBookingStatusLabel'),pe=p.indexOf('async function respondAccommodationBooking',ps);
+  assert.ok(ps>=0&&pe>ps);
+  await partner.evaluate(source=>{
+    window.calls=[];window.confirm=()=>true;window.prompt=()=> 'QA reason';
+    const $=s=>document.querySelector(s),escapeHtml=x=>String(x??'').replaceAll('<','&lt;').replaceAll('"','&quot;'),money=x=>'KSh '+Number(x??0),formatDate=x=>x,status=(el,msg)=>{if(el)el.textContent=msg;};
+    const accommodationProvider={verification_status:'approved'},currentUser={id:'host'},initializeAccommodationReportDates=()=>{};
+    let accommodationBookings=[{id:'unpaid',booking_reference:'QA-UNPAID',booking_status:'accepted',payment_status:'awaiting_payment',hotel_net_amount_kes:900,hotel_commission_kes:100},{id:'paid',booking_reference:'QA-PAID',booking_status:'accepted',payment_status:'verified',hotel_net_amount_kes:900,hotel_commission_kes:100},{id:'done',booking_reference:'QA-DONE',booking_status:'completed',payment_status:'verified',customer_confirmed_at:'2026-12-27',hotel_net_amount_kes:1800,hotel_commission_kes:200}];
+    const client={rpc:async(name,args)=>{window.calls.push({name,args});return{data:accommodationBookings}}};
+    new Function('$','escapeHtml','money','formatDate','status','accommodationProvider','currentUser','initializeAccommodationReportDates','accommodationBookings','client',source+'\nrenderAccommodationBookings();renderAccommodationEarnings();document.querySelector("#accommodationBookingList").addEventListener("click",e=>{const b=e.target.closest("[data-accommodation-stay-action]");if(b)manageAccommodationStay(b);});')($,escapeHtml,money,formatDate,status,accommodationProvider,currentUser,initializeAccommodationReportDates,accommodationBookings,client);
+  },p.slice(ps,pe));
+  assert.equal(await partner.locator('[data-accommodation-stay-id=unpaid][data-accommodation-stay-action=check_in]').count(),0);
+  assert.equal(await partner.locator('[data-accommodation-stay-id=paid][data-accommodation-stay-action=check_in]').count(),1);
+  assert.match(await partner.locator('#accommodationEarningsSummary').textContent(),/Earned hotel net: KSh 1800/);
+  await partner.locator('[data-accommodation-stay-id=paid][data-accommodation-stay-action=check_in]').click();
+  await partner.waitForFunction(()=>window.calls.some(x=>x.name==='accommodation_manage_stay'));
+  const admin=await browser.newPage();admin.on('pageerror',e=>errors.push(e.message));
+  await admin.setContent('<div id="adminAccommodationCollectionControl"></div><div id="adminAccommodationPayoutAccounts"></div><div id="adminAccommodationReviews"></div><table><tbody id="adminAccommodationBookingBody"></tbody></table>');
+  let a=read('admin/admin.js'),as=a.indexOf('  const accommodationAdminActionButton'),ae=a.indexOf('  const renderAccommodationProviders',as);
+  assert.ok(as>=0&&ae>as);
+  await admin.evaluate(source=>{
+    window.calls=[];window.confirm=()=>true;window.promptResponses=['QAACCOMRECEIPT001','1030','2026-12-28T09:15:00+03:00','999999','0700000001'];window.prompt=()=>window.promptResponses.shift()??null;
+    const $=s=>document.querySelector(s),escapeHtml=x=>String(x??'').replaceAll('<','&lt;').replaceAll('"','&quot;'),formatMoney=x=>'KSh '+Number(x??0),formatDate=x=>x,updateSidebarActionCounts=()=>{},friendlyError=e=>e.message,globalStatus=()=>{},downloadAdminAccommodationGuestPdf=()=>{},withButtonLock=async(b,label,fn)=>fn();
+    const state={user:{id:'admin'},accommodationBookings:[{id:'qa',booking_reference:'QA',booking_status:'accepted',payment_status:'submitted',customer_total_kes:1030,receipt_destination:{till_number:'999999'}},{id:'q2',booking_reference:'Q2',booking_status:'accepted',payment_status:'verified',hotel_net_amount_kes:900},{id:'q3',booking_reference:'Q3',booking_status:'completed',payment_status:'verified',customer_confirmed_at:'today',hotel_net_amount_kes:900,approved_payout_account:{id:'account',phone:'0700000002',account_name:'Hotel'}}]};
+    const db={rpc:async(name,args)=>{window.calls.push({name,args});if(name==='admin_accommodation_collection_control')return{data:{enabled:false,ready:false,can_manage:true,current_official_till:{id:'qa-till',till_number:'999999',business_name:'QA'}}};return{data:[]};}};
+    const loadAccommodationSummary=async()=>{};
+    new Function('$','escapeHtml','formatMoney','formatDate','updateSidebarActionCounts','friendlyError','globalStatus','downloadAdminAccommodationGuestPdf','withButtonLock','state','db','loadAccommodationSummary',source+'\nrenderAccommodationBookings();window.loadControls=loadAccommodationFinanceControls;')($,escapeHtml,formatMoney,formatDate,updateSidebarActionCounts,friendlyError,globalStatus,downloadAdminAccommodationGuestPdf,withButtonLock,state,db,loadAccommodationSummary);
+    return window.loadControls();
+  },a.slice(as,ae));
+  assert.match(await admin.locator('#adminAccommodationCollectionControl').textContent(),/Live collections paused/);
+  assert.equal(await admin.locator('[data-accommodation-admin-booking=q2][data-accommodation-admin-action=settlement]').count(),0);
+  assert.equal(await admin.locator('[data-accommodation-admin-booking=q3][data-accommodation-admin-action=settlement]').count(),1);
+  await admin.locator('[data-accommodation-admin-booking=qa][data-accommodation-admin-action=verify]').click();
+  await admin.waitForFunction(()=>window.calls.some(x=>x.name==='admin_accommodation_review_payment'));
+  const actual=await admin.evaluate(()=>window.calls.find(x=>x.name==='admin_accommodation_review_payment').args);
+  assert.deepEqual(actual.p_evidence,{reference:'QAACCOMRECEIPT001',amount:1030,received_at:'2026-12-28T06:15:00.000Z',till_number:'999999',payer_phone:'0700000001'});
+  assert.deepEqual(errors,[]);
+  assert.ok(read('partner/index.html').includes('accommodationBlockForm'));
+  assert.ok(read('admin/index.html').includes('adminAccommodationCollectionControl'));
+  console.log('Accommodation browser checks passed: paused collections, official receipt submission, customer completion, unpaid check-in blocked, verified earnings, independent Admin receipt verification and settlement gating.');
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});
