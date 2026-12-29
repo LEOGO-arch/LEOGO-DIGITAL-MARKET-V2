@@ -12,11 +12,11 @@ let campaigns=[];
 const groupGate=window.leogoProtectedAdmin;
 const groupPermissions=['orders.read'];
 let groupRead=0;
-function clearGroupOrders(){groupRead++;campaigns=[];const list=$('#adminGroupOrderList');if(list)list.textContent='Sign in with order access to view Group Orders.';const summary=$('#groupOrderAdminSummary');if(summary)summary.textContent='';const count=$('#sidebarGroupOrderCount');if(count)count.textContent='0';}
+function clearGroupOrders(){groupRead++;campaigns=[];const list=$('#adminGroupOrderList');if(list)list.textContent='Sign in with order access to view Group Orders.';const exceptions=$('#groupOrderPaymentExceptions');if(exceptions)exceptions.textContent='';const summary=$('#groupOrderAdminSummary');if(summary)summary.textContent='';const count=$('#sidebarGroupOrderCount');if(count)count.textContent='0';}
 function loadStyle(){if($('#shippingMoqAdminStyle'))return;const l=document.createElement('link');l.id='shippingMoqAdminStyle';l.rel='stylesheet';l.href='../css/shipping-moq.css?v=1';document.head.appendChild(l);}
 function ensureUI(){
  const nav=$('.admin-nav');if(nav&&!$('#openGroupOrderAdmin')){const b=document.createElement('button');b.id='openGroupOrderAdmin';b.type='button';b.innerHTML='<i>🌍</i><span>Group / Global Orders</span><em id="sidebarGroupOrderCount">0</em>';const orders=nav.querySelector('[data-admin-view="orders"]');orders?.insertAdjacentElement('afterend',b);if(!orders)nav.appendChild(b);}
- const main=$('.admin-main');if(main&&!$('#groupOrderAdminPanel')){const p=document.createElement('section');p.id='groupOrderAdminPanel';p.className='admin-panel shipping-moq-admin';p.dataset.adminPanel='group_orders';p.hidden=true;p.innerHTML='<div class="section-head"><div><span>ORDERS</span><h2>Group / Global Orders</h2><p>MOQ progress, held payments, shipment stages and refund resolution remain separate from ordinary completed sales.</p></div><button id="refreshAdminGroups" class="primary-button" type="button">↻ Refresh</button></div><div id="groupOrderAdminSummary" class="shipping-admin-summary"></div><div id="adminGroupOrderList" class="shipping-moq-list"><div class="shipping-moq-status">Loading campaigns…</div></div>';main.appendChild(p);}
+ const main=$('.admin-main');if(main&&!$('#groupOrderAdminPanel')){const p=document.createElement('section');p.id='groupOrderAdminPanel';p.className='admin-panel shipping-moq-admin';p.dataset.adminPanel='group_orders';p.hidden=true;p.innerHTML='<div class="section-head"><div><span>ORDERS</span><h2>Group / Global Orders</h2><p>MOQ progress, held payments, shipment stages and refund resolution remain separate from ordinary completed sales.</p></div><button id="refreshAdminGroups" class="primary-button" type="button">↻ Refresh</button></div><div id="groupOrderAdminSummary" class="shipping-admin-summary"></div><div id="groupOrderPaymentExceptions" class="shipping-moq-list"></div><div id="adminGroupOrderList" class="shipping-moq-list"><div class="shipping-moq-status">Loading campaigns…</div></div>';main.appendChild(p);}
  const settings=$('[data-settings-content="delivery"]')||$('[data-settings-content="fees"]');if(settings&&!$('#shippingDefaultsForm')){const f=document.createElement('form');f.id='shippingDefaultsForm';f.className='settings-form shipping-defaults-form';f.innerHTML='<div class="form-section-head"><div><span>🚚</span><div><h3>Default Product Shipping Estimates</h3><p>Fallbacks only. Seller product estimates override these values.</p></div></div><button type="submit">Save Shipping Defaults</button></div><div id="shippingDefaultsGrid" class="shipping-defaults-grid"></div><div id="shippingDefaultsStatus" class="form-status"></div>';settings.prepend(f);}
  $('#openGroupOrderAdmin')?.addEventListener('click',e=>{
   e.preventDefault();
@@ -65,7 +65,9 @@ async function loadGroups(){
   const read=++groupRead;
   const host=$('#adminGroupOrderList');
   if(host)host.innerHTML='<div class="shipping-moq-status">Loading campaigns…</div>';
-  const {data,error}=await client.rpc('admin_list_group_orders');
+  const [{data,error},exceptions]=await Promise.all([
+    client.rpc('admin_list_group_orders'),client.rpc('admin_list_group_payment_exceptions')
+  ]);
   if(read!==groupRead||(groupGate&&!groupGate.current(token,groupPermissions)))return;
   campaigns=error?[]:(Array.isArray(data)?data:[]);
   if(!error){
@@ -77,6 +79,7 @@ async function loadGroups(){
     }else console.warn('[Admin Group Orders] Delivery periods unavailable:',periods.error.message);
   }
   render(error);
+  renderPaymentExceptions(exceptions);
 }
 function groupReviewHtml(c){
   const status=c.group_approval_status||'pending';
@@ -123,6 +126,46 @@ async function refund(id){
   const notes=JSON.stringify({amount,recipient_phone,refunded_at,notes:prompt('Refund note (optional):')||''});
   const {error}=await client.rpc('admin_complete_group_order_refund',{p_participation_id:id,p_reference:reference,p_notes:notes});if(error)throw error;await loadGroups();
 }
+function renderPaymentExceptions({data,error}){
+  const host=$('#groupOrderPaymentExceptions');
+  if(!host)return;
+  if(error){host.textContent='Group Order payment reports could not be loaded. Refresh to retry.';return;}
+  if(!Array.isArray(data)||!data.length){host.textContent='';return;}
+  const button=(row,action,label)=>'<button type="button" data-payment-exception="'+esc(row.id)+
+    '" data-payment-exception-action="'+action+'">'+label+'</button>';
+  host.innerHTML='<h3>Payments reported outside an active reservation</h3>'+data.map(row=>
+    '<article class="shipping-moq-row admin"><h4>'+esc(row.product_name)+' · '+esc(row.campaign_reference)+'</h4><p>'+
+    esc(row.payment_reference)+' · '+(row.status==='refund_due'?'Verified amount '+money(row.paid_amount_kes):
+      'Expected Till '+esc(row.till_number))+'</p>'+
+    (row.status==='reported'&&row.can_verify?button(row,'verify','Verify received payment')+button(row,'reject','Reject report'):'')+
+    (row.status==='refund_due'&&row.can_refund?button(row,'refund','Record completed refund'):'')+'</article>').join('');
+}
+async function reviewPaymentException(id,action){
+  const evidence={};
+  if(action==='reject'){
+    evidence.notes=prompt('Reason for rejecting the payment report:');
+    if(!evidence.notes?.trim())return;
+  }else{
+    const refunding=action==='refund';
+    evidence.reference=prompt(refunding?'Completed refund transfer reference:':'Payment reference from the independent Till receipt:');
+    if(!evidence.reference)return;
+    evidence.amount=prompt('Actual '+(refunding?'refunded':'received')+' amount (KSh) on the receipt:');
+    if(!evidence.amount)return;
+    if(!refunding){
+      evidence.till_number=prompt('Actual receiving Till number on the receipt:');
+      if(!evidence.till_number)return;
+    }
+    evidence.phone=prompt(refunding?'Refund recipient number on the transfer receipt (original payer only):':'Original payer number on the Till receipt:');
+    if(!evidence.phone)return;
+    evidence.at=evidenceTime(refunding?'Completed refund time':'Received payment time');
+    if(!evidence.at)return;
+    if(refunding&&!confirm('Record this completed refund? This action saves evidence only.'))return;
+    evidence.notes=prompt('Review note (optional):')||'';
+  }
+  const {error}=await client.rpc('admin_review_group_payment_exception',{p_reservation_id:id,p_action:action,p_evidence:evidence});
+  if(error)throw error;
+  await loadGroups();
+}
 let authLoaded=false;
 async function loadAuthenticatedData(){
   if(authLoaded)return true;
@@ -142,6 +185,13 @@ function watchAdminAuth(){
     if(!session?.user&&event==='SIGNED_OUT'){authLoaded=false;clearGroupOrders();}
   });
 }
-const init=()=>{loadStyle();ensureUI();watchAdminAuth();document.addEventListener('click',e=>{const review=e.target.closest('[data-group-review]');if(review&&!review.disabled){review.disabled=true;reviewGroupCampaign(review.dataset.groupReview,review.dataset.groupDecision).catch(err=>alert('Group publication review failed: '+(err?.message||'Please retry.'))).finally(()=>{review.disabled=false;});return;}const a=e.target.closest('[data-admin-campaign]');if(a)manage(a.dataset.adminCampaign,a.dataset.action).catch(err=>alert('Group Order action failed: '+(err?.message||'Please retry.')));const p=e.target.closest('[data-payment]');if(p)reviewPayment(p.dataset.payment,p.dataset.decision).catch(err=>alert('Payment review failed: '+(err?.message||'Please retry.')));const r=e.target.closest('[data-refund]');if(r)refund(r.dataset.refund).catch(err=>alert('Refund action failed: '+(err?.message||'Please retry.')));});};
+const init=()=>{loadStyle();ensureUI();watchAdminAuth();document.addEventListener('click',e=>{const exception=e.target.closest('[data-payment-exception]');if(exception){
+  if(exception.disabled)return;
+  exception.disabled=true;
+  reviewPaymentException(exception.dataset.paymentException,exception.dataset.paymentExceptionAction)
+    .catch(err=>alert('Group Order payment review failed: '+(err?.message||'Please retry.')))
+    .finally(()=>{exception.disabled=false;});
+  return;
+}const review=e.target.closest('[data-group-review]');if(review&&!review.disabled){review.disabled=true;reviewGroupCampaign(review.dataset.groupReview,review.dataset.groupDecision).catch(err=>alert('Group publication review failed: '+(err?.message||'Please retry.'))).finally(()=>{review.disabled=false;});return;}const a=e.target.closest('[data-admin-campaign]');if(a)manage(a.dataset.adminCampaign,a.dataset.action).catch(err=>alert('Group Order action failed: '+(err?.message||'Please retry.')));const p=e.target.closest('[data-payment]');if(p)reviewPayment(p.dataset.payment,p.dataset.decision).catch(err=>alert('Payment review failed: '+(err?.message||'Please retry.')));const r=e.target.closest('[data-refund]');if(r)refund(r.dataset.refund).catch(err=>alert('Refund action failed: '+(err?.message||'Please retry.')));});};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();

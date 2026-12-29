@@ -5,8 +5,14 @@ set local statement_timeout='45s';
 create temporary table group_qa(scenario text, result text) on commit drop;
 create function pg_temp.expect_group_error(q text,fragment text) returns text language plpgsql as $$
 begin begin execute q; exception when others then if position(fragment in sqlerrm)>0 then return 'PASS'; end if; return 'UNEXPECTED: '||sqlerrm; end;return 'FAIL: accepted';end $$;
+create function pg_temp.reserve_and_join(campaign uuid,quantity numeric,reference text) returns jsonb language plpgsql as $$
+declare hold uuid;
+begin
+  hold:=(public.customer_reserve_group_order(campaign,quantity)->>'id')::uuid;
+  return public.customer_submit_group_reservation_payment(hold,reference);
+end $$;
 do $$
-declare prod uuid; seller uuid; c1 uuid;c2 uuid;adm uuid;account uuid;camp uuid;p1 uuid;p2 uuid;r1 jsonb;r2 jsonb;g jsonb;s jsonb;e1 jsonb;e2 jsonb;refund1 jsonb;refund2 jsonb;before_balance numeric;before_net numeric;pk jsonb;ref1 text:='QA-GROUP-1001';ref2 text:='QA-GROUP-1002';
+declare prod uuid; seller uuid; c1 uuid;c2 uuid;adm uuid;account uuid;camp uuid;p1 uuid;p2 uuid;r1 jsonb;r2 jsonb;g jsonb;s jsonb;e1 jsonb;e2 jsonb;refund1 jsonb;refund2 jsonb;before_balance numeric;before_net numeric;pk jsonb;hold uuid;late_hold uuid;evidence jsonb;ref1 text:='QA-GROUP-1001';ref2 text:='QA-GROUP-1002';
 begin
  select id,seller_id into prod,seller from public.seller_products where product_approval_status='approved' and listing_status='active' and fulfilment_type='normal' and not has_variants and availability_status='available' and private.partner_has_active_subscription(seller_id,'seller') limit 1;
  select user_id into c1 from public.customer_profiles where user_id<>seller limit 1;
@@ -25,20 +31,26 @@ begin
  perform set_config('request.jwt.claim.sub',adm::text,true);
  perform public.admin_review_group_campaign(camp,'approve','STAGING ONLY');
  perform set_config('request.jwt.claim.sub',c1::text,true);
- insert into group_qa values('Configured official payment destination',case when public.customer_group_payment_destination()->>'id'=account::text then 'PASS' else 'FAIL' end);
- insert into group_qa values('Wallet method rejected',pg_temp.expect_group_error(format('select public.customer_join_group_order_v2(%L,1,''wallet'',%L,%L)',camp,ref1,account),'official LEOGO Till'));
- insert into group_qa values('COD method rejected',pg_temp.expect_group_error(format('select public.customer_join_group_order_v2(%L,1,''cod'',%L,%L)',camp,ref1,account),'official LEOGO Till'));
+ r1:=public.customer_reserve_group_order(camp,2);
+ hold:=(r1->>'id')::uuid;
+ insert into group_qa values('Configured official destination returned on reserve',case when r1->'destination'->>'id'=account::text then 'PASS' else 'FAIL' end);
+ insert into group_qa values('Reserved quantity does not count toward MOQ',case when (select quantity_committed from public.group_order_campaigns where id=camp)=0 then 'PASS' else 'FAIL' end);
+ insert into group_qa values('Reserve is idempotent',case when public.customer_reserve_group_order(camp,2)->>'id'=hold::text then 'PASS' else 'FAIL' end);
+ insert into group_qa values('Cached v2 join blocked',pg_temp.expect_group_error(format('select public.customer_join_group_order_v2(%L,1,''till'',%L,%L)',camp,ref1,account),'reserve your units'));
  insert into group_qa values('Cached legacy join blocked',pg_temp.expect_group_error(format('select public.customer_join_group_order(%L,1,''till'',%L)',camp,ref1),'Refresh'));
- insert into group_qa values('Stale receiving account blocked',pg_temp.expect_group_error(format('select public.customer_join_group_order_v2(%L,1,''till'',%L,%L)',camp,ref1,gen_random_uuid()),'destination changed'));
- insert into group_qa values('Fractional quantity blocked',pg_temp.expect_group_error(format('select public.customer_join_group_order_v2(%L,0.5,''till'',%L,%L)',camp,ref1,account),'whole number'));
- r1:=public.customer_join_group_order_v2(camp,2,'till',ref1,account);p1:=(r1->>'participation_id')::uuid;
- r2:=public.customer_join_group_order_v2(camp,2,'till',lower(ref1),account);
+ insert into group_qa values('Fractional quantity blocked',pg_temp.expect_group_error(format('select public.customer_reserve_group_order(%L,0.5)',camp),'whole number'));
+ perform set_config('request.jwt.claim.sub',c2::text,true);
+ insert into group_qa values('Unpaid hold protects the available units',pg_temp.expect_group_error(format('select public.customer_reserve_group_order(%L,3)',camp),'units remain'));
+ insert into group_qa values('Foreign hold cannot be submitted',pg_temp.expect_group_error(format('select public.customer_submit_group_reservation_payment(%L,%L)',hold,ref1),'not found'));
+ perform set_config('request.jwt.claim.sub',c1::text,true);
+ r1:=public.customer_submit_group_reservation_payment(hold,ref1);p1:=(r1->>'participation_id')::uuid;
+ r2:=public.customer_submit_group_reservation_payment(hold,lower(ref1));
  insert into group_qa values('Same claim retries idempotently',case when r2->>'participation_id'=p1::text then 'PASS' else 'FAIL' end);
  perform set_config('request.jwt.claim.sub',c2::text,true);
- insert into group_qa values('Reference reuse by second customer rejected',pg_temp.expect_group_error(format('select public.customer_join_group_order_v2(%L,1,''till'',%L,%L)',camp,ref1,account),'already has a Group Order claim'));
- r2:=public.customer_join_group_order_v2(camp,1,'till',ref2,account);p2:=(r2->>'participation_id')::uuid;
+ insert into group_qa values('Reference reuse by second customer rejected',pg_temp.expect_group_error(format('select pg_temp.reserve_and_join(%L,1,%L)',camp,ref1),'already has a Group Order claim'));
+ r2:=pg_temp.reserve_and_join(camp,1,ref2);p2:=(r2->>'participation_id')::uuid;
  insert into group_qa select 'Multi-customer MOQ preserved',case when quantity_committed=3 and participant_count=2 and status='moq_reached' then 'PASS' else 'FAIL' end from public.group_order_campaigns where id=camp;
- insert into group_qa values('Maximum quantity enforced',pg_temp.expect_group_error(format('select public.customer_join_group_order_v2(%L,2,''till'',''QA-GROUP-MAX'',%L)',camp,account),'units remain'));
+ insert into group_qa values('Maximum quantity enforced',pg_temp.expect_group_error(format('select public.customer_reserve_group_order(%L,2)',camp),'units remain'));
  insert into group_qa values('Foreign participant hidden',case when not exists(select 1 from jsonb_array_elements(public.customer_list_group_orders()) x where x->>'participation_id'=p1::text) then 'PASS' else 'FAIL' end);
  insert into group_qa values('Foreign customer receipt denied',pg_temp.expect_group_error(format('select public.customer_confirm_group_receipt(%L)',p1),'not found'));
  insert into group_qa values('Early customer receipt denied',pg_temp.expect_group_error(format('select public.customer_confirm_group_receipt(%L)',p2),'ready-for-pickup'));
@@ -59,7 +71,7 @@ begin
  insert into group_qa values('Deadline must close before confirm',pg_temp.expect_group_error(format('select public.admin_manage_group_order(%L,''confirm'',''80'',null)',camp),'Close the payment window'));
  perform public.admin_manage_group_order(camp,'close',null,null);
  perform set_config('request.jwt.claim.sub',c1::text,true);
- insert into group_qa values('Manual close blocks additional claims',pg_temp.expect_group_error(format('select public.customer_join_group_order_v2(%L,1,''till'',''QA-GROUP-CLOSED'',%L)',camp,account),'campaign has closed'));
+ insert into group_qa values('Manual close blocks additional claims',pg_temp.expect_group_error(format('select public.customer_reserve_group_order(%L,1)',camp),'not currently accepting'));
  perform set_config('request.jwt.claim.sub',adm::text,true);
  insert into group_qa values('Invalid seller entitlement denied',pg_temp.expect_group_error(format('select public.admin_manage_group_order(%L,''confirm'',''101'',null)',camp),'Seller net amount'));
  before_balance:=private.partner_available_balance('seller',seller);
@@ -95,9 +107,28 @@ begin
  perform public.admin_review_group_campaign(camp,'approve','STAGING ONLY');
  perform set_config('request.jwt.claim.sub',c1::text,true);
  ref1:='QA-GROUP-2001';ref2:='QA-GROUP-2002';
- r1:=public.customer_join_group_order_v2(camp,1,'till',ref1,account);p1:=(r1->>'participation_id')::uuid;
+ r1:=pg_temp.reserve_and_join(camp,1,ref1);p1:=(r1->>'participation_id')::uuid;
  perform set_config('request.jwt.claim.sub',c2::text,true);
- r2:=public.customer_join_group_order_v2(camp,1,'till',ref2,account);p2:=(r2->>'participation_id')::uuid;
+ r2:=pg_temp.reserve_and_join(camp,1,ref2);p2:=(r2->>'participation_id')::uuid;
+ late_hold:=(public.customer_reserve_group_order(camp,1)->>'id')::uuid;
+ update private.group_order_payment_reservations set created_at=clock_timestamp()-interval '11 minutes',
+   expires_at=clock_timestamp()-interval '1 minute' where id=late_hold;
+ insert into group_qa values('Late payment report excluded from group quantities',case when
+   public.customer_submit_group_reservation_payment(late_hold,'QA-GROUP-LATE')->>'status'='reported'
+   and (select quantity_committed from public.group_order_campaigns where id=camp)=2 then 'PASS' else 'FAIL' end);
+ insert into group_qa values('Customer cannot review late receipt',pg_temp.expect_group_error(
+   format('select public.admin_review_group_payment_exception(%L,''verify'',''{}'')',late_hold),'permission'));
+ perform set_config('request.jwt.claim.sub',adm::text,true);
+ evidence:=jsonb_build_object('reference','QA-GROUP-LATE','amount',100,'till_number','999999','phone','0700000002','at',clock_timestamp());
+ perform public.admin_review_group_payment_exception(late_hold,'verify',evidence);
+ evidence:=evidence||jsonb_build_object('reference','QA-GROUP-LATE-REFUND');
+ insert into group_qa values('Late refund cannot go to a different payer',pg_temp.expect_group_error(
+   format('select public.admin_review_group_payment_exception(%L,''refund'',%L)',late_hold,evidence||'{"phone":"0700000001"}'),'original payer'));
+ perform public.admin_review_group_payment_exception(late_hold,'refund',evidence);
+ insert into group_qa values('Late refund reconciles independently of group participation',case when
+   (select status from private.group_order_payment_reservations where id=late_hold)='refunded'
+   and not exists(select 1 from public.group_order_participations where payment_reference='QA-GROUP-LATE')
+   then 'PASS' else 'FAIL' end);
  perform set_config('request.jwt.claim.sub',adm::text,true);
  e1:=e1||jsonb_build_object('reference',ref1,'amount',100);e2:=e2||jsonb_build_object('reference',ref2,'amount',100);
  perform public.admin_review_group_order_payment(p1,'verify',e1::text);

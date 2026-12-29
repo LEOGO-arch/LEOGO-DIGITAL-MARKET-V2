@@ -271,6 +271,7 @@ function ensureUI(){
     box.className='shipping-moq-dashboard';
     box.innerHTML=
       '<div class="shipping-moq-head compact"><div><span>GROUP ORDER / MOQ</span><h3>My Group Orders</h3><p>Separate from ordinary local or pre-order purchases.</p></div><button id="refreshCustomerGroups" type="button">↻ Refresh</button></div>'+
+      '<div id="customerGroupReservations"></div>'+
       '<div id="customerGroupOrderList"><div class="shipping-moq-status">Sign in to view your participation.</div></div>';
     orders.appendChild(box);
   }
@@ -285,12 +286,12 @@ function ensureUI(){
       '<header><div><span>JOIN GROUP ORDER</span><h2 id="groupJoinTitle">Group Order</h2><p id="groupJoinSummary"></p></div><button type="button" data-close-group>×</button></header>'+
       '<input id="groupJoinCampaignId" type="hidden">'+
       '<label>Quantity<input id="groupJoinQuantity" type="number" min="1" step="1" value="1" required></label>'+
-      '<label>Payment method<select id="groupJoinPaymentMethod" required><option value="till">M-Pesa Till</option></select></label><p id="groupPaymentDestination" class="shipping-moq-note" role="status">Checking official payment destination…</p>'+
-      '<label>Payment reference<input id="groupJoinPaymentReference" maxlength="41" required placeholder="Enter the official M-Pesa transaction reference"></label>'+
+      '<p id="groupPaymentDestination" class="shipping-moq-note" role="status">Reserve your units to see the official M-Pesa Till.</p>'+
+      '<label id="groupPaymentReferenceField" hidden>Payment reference<input id="groupJoinPaymentReference" maxlength="41" placeholder="Enter the M-Pesa transaction reference"></label>'+
       '<div id="groupJoinTotal" class="shipping-moq-total"></div>'+
       '<p class="shipping-moq-note">Admin verifies payment. Seller settlement stays held until MOQ is reached, the campaign is confirmed, and delivery conditions are satisfied.</p>'+
       '<div id="groupJoinStatus" class="shipping-moq-status"></div>'+
-      '<footer><button type="button" data-close-group>Cancel</button><button type="submit" disabled>Join Group Order</button></footer>'+
+      '<footer><button type="button" data-close-group>Close</button><button id="groupReserveButton" type="button">Reserve units</button><button type="submit" hidden>Submit payment reference</button></footer>'+
     '</form>';
   document.body.appendChild(modal);
 }
@@ -386,17 +387,34 @@ async function loadMarket(){
   refreshEstimates();
 }
 
+let reservations=[];
+function renderReservations(error){
+  const host=$('#customerGroupReservations');
+  if(!host)return;
+  if(error){host.textContent='Unable to load your Group Order reservations. Please refresh.';return;}
+  const labels={reserved:'Units reserved',expired:'Reservation expired',reported:'Payment reported. Awaiting verification.',
+    refund_due:'Payment verified. Refund pending.',refunded:'Refund recorded',rejected:'Payment report rejected. You can correct the reference or contact LEOGO.'};
+  host.innerHTML=reservations.map(r=>'<article class="shipping-moq-row"><h4>'+esc(r.product_name)+'</h4><p>'+
+    esc(labels[r.status]||r.status)+(r.status==='reserved'?' until '+esc(fmtDateTime(r.expires_at)):'')+' · '+money(r.paid_amount_kes??r.amount_kes)+'</p>'+
+    (r.refund_reference?'<p>Refund reference '+esc(r.refund_reference)+'</p>':'')+
+    (['reserved','expired','rejected'].includes(r.status)?'<button type="button" data-resume-group="'+esc(r.id)+'">'+
+      (r.status==='reserved'?'Continue reservation':r.status==='rejected'?'Correct payment reference':'Report a payment already sent')+'</button>':'')+'</article>').join('');
+}
 async function loadCustomer(){
   const read=++groupCustomerRead;
   const {data:{user}}=await client.auth.getUser();
   if(read!==groupCustomerRead)return;
   if(!user){
-    groups=[];
-    renderCustomer();
+    groups=[];reservations=[];
+    renderCustomer();renderReservations();
     return;
   }
-  const {data,error}=await client.rpc('customer_list_group_orders');
+  const [{data,error},holds]=await Promise.all([
+    client.rpc('customer_list_group_orders'),client.rpc('customer_list_group_payment_reservations')
+  ]);
   if(read!==groupCustomerRead)return;
+  reservations=Array.isArray(holds.data)?holds.data:[];
+  renderReservations(holds.error);
   groups=error?[]:(Array.isArray(data)?data:[]);
   if(error){const host=$('#customerGroupOrderList');if(host)host.textContent='Unable to load your Group Orders. Please refresh.';return;}
   if(!error){
@@ -414,84 +432,129 @@ async function loadCustomer(){
   renderCustomer();
 }
 
-let groupDestination=null, groupOpenRequest=0;
+let groupReservation=null, groupOpenRequest=0, groupExpiryTimer;
+function resetGroupDialog(){
+  clearTimeout(groupExpiryTimer);
+  groupReservation=null;
+  $('#groupJoinQuantity').disabled=false;
+  $('#groupJoinQuantity').value='1';
+  $('#groupJoinQuantity').max='';
+  $('#groupJoinPaymentReference').value='';
+  $('#groupJoinPaymentReference').required=false;
+  $('#groupPaymentReferenceField').hidden=true;
+  $('#groupReserveButton').hidden=false;
+  $('#groupReserveButton').disabled=false;
+  $('#groupJoinForm button[type="submit"]').hidden=true;
+  $('#groupJoinForm button[type="submit"]').disabled=false;
+  $('#groupJoinStatus').textContent='';
+  $('#groupPaymentDestination').textContent='Reserve your units to see the official M-Pesa Till.';
+}
+function displayReservation(reservation){
+  clearTimeout(groupExpiryTimer);
+  groupReservation=reservation;
+  const destination=reservation.destination;
+  $('#groupJoinQuantity').value=reservation.quantity;
+  $('#groupJoinQuantity').disabled=true;
+  $('#groupJoinTotal').textContent='Reserved amount: '+money(reservation.amount_kes);
+  $('#groupReserveButton').hidden=true;
+  $('#groupPaymentReferenceField').hidden=false;
+  $('#groupJoinPaymentReference').required=true;
+  $('#groupJoinForm button[type="submit"]').hidden=false;
+  const message=$('#groupPaymentDestination');
+  const stop=()=>{message.textContent='Do not send a new payment. If you already paid, submit the M-Pesa reference for review.';};
+  const remaining=Date.parse(reservation.expires_at)-Date.now();
+  if(!destination?.till_number||remaining<=0){stop();return;}
+  message.textContent='Pay '+money(reservation.amount_kes)+' to '+(destination.display_name||'LEOGO')+
+    ' • Till '+destination.till_number+(destination.business_name?' • '+destination.business_name:'')+
+    '. Submit the M-Pesa reference by '+fmtDateTime(reservation.expires_at)+'.';
+  groupExpiryTimer=setTimeout(stop,remaining);
+}
 async function openJoin(id){
   const request=++groupOpenRequest;
-  groupDestination=null;
-  if($('#groupJoinForm button[type="submit"]'))$('#groupJoinForm button[type="submit"]').disabled=true;
   if(!catalogue.some(row=>row.group_campaign?.id===id))await loadMarket();
+  if(request!==groupOpenRequest)return;
   const product=catalogue.find(row=>row.group_campaign?.id===id);
   if(!product||!canJoin(product.group_campaign))return;
-
   const campaign=product.group_campaign;
-  $('#groupJoinQuantity').value='1';
-  $('#groupJoinPaymentReference').value='';
-  $('#groupJoinStatus').textContent='';
+  resetGroupDialog();
   $('#groupJoinCampaignId').value=id;
   $('#groupJoinTitle').textContent=product.product_name;
   $('#groupJoinSummary').textContent=
     'MOQ '+campaign.minimum_quantity+' · '+campaign.quantity_committed+' joined · payments close '+fmtDateTime(campaign.closing_at)+' · Estimated delivery '+groupExpectedDelivery(campaign);
-  $('#groupJoinQuantity').max=campaign.maximum_quantity
-    ? Math.max(0,Number(campaign.maximum_quantity)-Number(campaign.quantity_committed||0))
-    : '';
   $('#groupJoinModal').hidden=false;
-  $('#groupPaymentDestination').textContent='Checking official payment destination…';
   updateTotal();
-  const {data:{user},error:authError}=await client.auth.getUser();
-  if(request!==groupOpenRequest)return;
-  if(authError||!user){$('#groupPaymentDestination').textContent='Sign in before paying or joining this Group Order.';return;}
-  const {data,error}=await client.rpc('customer_group_payment_destination');
-  if(request!==groupOpenRequest)return;
-  if(error||!data?.id||!data?.till_number){$('#groupPaymentDestination').textContent='Official payment destination unavailable. Do not pay; please retry or contact LEOGO.';return;}
-  groupDestination=data;
-  $('#groupPaymentDestination').textContent='Pay only to '+(data.display_name||'LEOGO')+' • Till '+data.till_number+(data.business_name?' • '+data.business_name:'')+'. Confirm the amount and recipient in M-Pesa. '+(data.instructions||'');
-  $('#groupJoinForm button[type="submit"]').disabled=false;
 }
-
 function updateTotal(){
-  const id=$('#groupJoinCampaignId')?.value;
-  const product=catalogue.find(row=>row.group_campaign?.id===id);
+  const product=catalogue.find(row=>row.group_campaign?.id===$('#groupJoinCampaignId')?.value);
   const quantity=Number($('#groupJoinQuantity')?.value||0);
   $('#groupJoinTotal').textContent=product
-    ? 'Total: '+money(quantity*Number(product.group_campaign.customer_unit_price_kes||0))
+    ? 'Estimated total: '+money(quantity*Number(product.group_campaign.customer_unit_price_kes||0))
     : '';
 }
-
-let joining=false;
+async function reserveUnits(){
+  const button=$('#groupReserveButton'), quantity=$('#groupJoinQuantity');
+  if(button.disabled||!quantity.reportValidity())return;
+  const request=groupOpenRequest;
+  button.disabled=true;
+  quantity.disabled=true;
+  const status=$('#groupJoinStatus');
+  status.textContent='Reserving units…';
+  try{
+    const {data,error}=await client.rpc('customer_reserve_group_order',{
+      p_campaign_id:$('#groupJoinCampaignId').value,p_quantity:Number(quantity.value)
+    });
+    if(request!==groupOpenRequest)return;
+    if(error||!data?.id)throw error||new Error('Unable to reserve units. Do not pay.');
+    status.textContent='';
+    displayReservation(data);
+  }catch(error){
+    if(request===groupOpenRequest)status.textContent=error?.message||'Unable to reserve units. Do not pay.';
+  }finally{
+    if(request===groupOpenRequest&&!groupReservation){button.disabled=false;quantity.disabled=false;}
+  }
+}
+async function resumeReservation(id){
+  const saved=reservations.find(r=>r.id===id);
+  if(!saved)return;
+  const request=++groupOpenRequest;
+  resetGroupDialog();
+  $('#groupJoinCampaignId').value=saved.campaign_id;
+  $('#groupJoinTitle').textContent=saved.product_name;
+  $('#groupJoinSummary').textContent='';
+  $('#groupJoinModal').hidden=false;
+  displayReservation(saved);
+  if(saved.status==='reserved'){
+    const {data,error}=await client.rpc('customer_reserve_group_order',{p_campaign_id:saved.campaign_id,p_quantity:saved.quantity,p_existing_reservation_id:saved.id});
+    if(!error&&request===groupOpenRequest&&groupReservation?.id===saved.id&&data?.id===saved.id
+       &&!$('#groupJoinForm button[type="submit"]').disabled)displayReservation(data);
+  }
+}
 async function submitJoin(event){
   event.preventDefault();
-  if(joining||!groupDestination)return;
-  const status=$('#groupJoinStatus');
   const button=$('#groupJoinForm button[type="submit"]');
-  joining=true;
-  if(button)button.disabled=true;
-  status.textContent='Submitting securely…';
+  if(button.disabled||!groupReservation)return;
+  const request=groupOpenRequest;
+  const status=$('#groupJoinStatus');
+  button.disabled=true;
+  status.textContent='Submitting payment reference…';
   try{
-  const {data:{user},error:authError}=await client.auth.getUser();
-  if(authError)throw authError;
-  if(!user){
-    status.textContent='Please sign in before joining.';
-    return;
-  }
-
-  if(!groupDestination)throw new Error('Refresh the official payment destination before submitting.');
-  const {error}=await client.rpc('customer_join_group_order_v2',{
-    p_campaign_id:$('#groupJoinCampaignId').value,
-    p_quantity:Number($('#groupJoinQuantity').value),
-    p_payment_method:$('#groupJoinPaymentMethod').value,
-    p_payment_reference:$('#groupJoinPaymentReference').value.trim(),
-    p_account_id:groupDestination.id
-  });
-
-  if(error)throw error;
-  status.textContent='Joined successfully. Payment is waiting for Admin verification.';
-  await Promise.allSettled([loadMarket(),loadCustomer()]);
-  setTimeout(()=>{const modal=$('#groupJoinModal');if(modal)modal.hidden=true;},900);
+    const {data,error}=await client.rpc('customer_submit_group_reservation_payment',{
+      p_reservation_id:groupReservation.id,p_payment_reference:$('#groupJoinPaymentReference').value.trim()
+    });
+    if(request!==groupOpenRequest)return;
+    if(error||!data?.status)throw error||new Error('Unable to submit your reference. Please retry.');
+    clearTimeout(groupExpiryTimer);
+    $('#groupPaymentDestination').textContent='';
+    groupReservation=null;
+    status.textContent=data.status==='joined'
+      ? 'Joined successfully. Your payment is awaiting Admin verification.'
+      : 'Your payment report is in My Group Orders. LEOGO will review the receipt.';
+    await Promise.allSettled([loadMarket(),loadCustomer()]);
+    if(request===groupOpenRequest&&data.status==='joined')$('#groupJoinModal').hidden=true;
   }catch(error){
-    status.textContent=error?.message||'Unable to submit this Group Order. Please retry.';
+    if(request===groupOpenRequest)status.textContent=error?.message||'Unable to submit your reference. Please retry.';
   }finally{
-    joining=false;
-    if(button)button.disabled=!groupDestination;
+    if(request===groupOpenRequest)button.disabled=!groupReservation;
   }
 }
 
@@ -504,7 +567,7 @@ const init=()=>{
     const nextUser=session?.user?.id||null;
     if(nextUser!==groupCurrentUserId||event==='SIGNED_OUT'){
       groupCurrentUserId=nextUser;
-      groupCustomerRead++;groupOpenRequest++;groupDestination=null;groups=[];renderCustomer();
+      groupCustomerRead++;groupOpenRequest++;clearTimeout(groupExpiryTimer);groupReservation=null;groups=[];reservations=[];renderCustomer();renderReservations();
       const modal=$('#groupJoinModal');if(modal)modal.hidden=true;
       if(session?.user)setTimeout(()=>loadCustomer().catch(()=>{}),0);
     }
@@ -514,6 +577,7 @@ const init=()=>{
   $('#refreshCustomerGroups')?.addEventListener('click',()=>loadCustomer().catch(error=>console.warn('[Group Orders] Customer refresh failed:',error)));
   $('#groupJoinQuantity')?.addEventListener('input',updateTotal);
   $('#groupJoinForm')?.addEventListener('submit',submitJoin);
+  $('#groupReserveButton')?.addEventListener('click',reserveUnits);
 
   document.addEventListener('change',event=>{
     if(['profileCounty','profileEstate','checkoutCounty','checkoutEstate','checkoutDeliveryZone'].includes(event.target.id))refreshEstimates();
@@ -522,7 +586,12 @@ const init=()=>{
   document.addEventListener('click',event=>{
     const join=event.target.closest('[data-join-group]');
     if(join)openJoin(join.dataset.joinGroup).catch(error=>{const el=$('#groupPaymentDestination');if(el)el.textContent=error?.message||'Unable to load official payment details. Do not pay.';});
-    if(event.target.closest('[data-close-group]')){groupOpenRequest++;groupDestination=null;$('#groupJoinModal').hidden=true;}
+    const resume=event.target.closest('[data-resume-group]');
+    if(resume)resumeReservation(resume.dataset.resumeGroup).catch(error=>console.warn('[Group Orders] Reservation unavailable:',error));
+    if(event.target.closest('[data-close-group]')){
+      groupOpenRequest++;clearTimeout(groupExpiryTimer);groupReservation=null;$('#groupJoinModal').hidden=true;
+      loadCustomer().catch(error=>console.warn('[Group Orders] Reservations unavailable:',error));
+    }
     const receipt=event.target.closest('[data-group-confirm-receipt]');
     if(receipt&&!receipt.disabled&&confirm('Confirm you have physically received all items for this Group Order participation?')){
       receipt.disabled=true;

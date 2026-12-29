@@ -39,7 +39,7 @@ begin
  insert into public.payment_account_assignments(function_code,account_id,assigned_by) values('marketplace_orders',account,adm) on conflict(function_code) do update set account_id=excluded.account_id,assigned_by=excluded.assigned_by;
  perform set_config('request.jwt.claim.sub',cust::text,true);
  insert into qa_seller_group values('Approved mixed local offer remains visible but group is hidden pending review',case when exists(select 1 from jsonb_array_elements(public.customer_marketplace_catalogue()) a where a->>'id'=prod::text and a->'group_campaign'='null'::jsonb and (a->>'price_kes')::numeric=130) then 'PASS' else 'FAIL' end);
- insert into qa_seller_group values('Unapproved Group cannot accept funds',pg_temp.expect_seller_group_error(format('select public.customer_join_group_order_v2(%L,1,''till'',''QA-PENDING-GRP'',%L)',camp,account),'awaiting Admin'));
+ insert into qa_seller_group values('Unapproved Group cannot accept funds',pg_temp.expect_seller_group_error(format('select public.customer_reserve_group_order(%L,1)',camp),'not currently accepting'));
  perform set_config('request.jwt.claim.sub',adm::text,true);
  perform public.admin_review_group_campaign(camp,'approve','STAGING ONLY');
  perform set_config('request.jwt.claim.sub',cust::text,true);
@@ -57,7 +57,7 @@ begin
  perform set_config('request.jwt.claim.sub',adm::text,true);
  perform public.admin_review_group_campaign(camp,'approve','STAGING ONLY');
  perform set_config('request.jwt.claim.sub',cust::text,true);
- r:=public.customer_join_group_order_v2(camp,5,'till','QA-APPROVED-GRP',account);part:=(r->>'participation_id')::uuid;
+ r:=public.customer_submit_group_reservation_payment((public.customer_reserve_group_order(camp,5)->>'id')::uuid,'QA-APPROVED-GRP');part:=(r->>'participation_id')::uuid;
  insert into qa_seller_group values('Approved campaign join succeeds',case when part is not null then 'PASS' else 'FAIL' end);
  perform set_config('request.jwt.claim.sub',seller::text,true);
  insert into qa_seller_group values('Locked joined item cannot be edited through atomic RPC',pg_temp.expect_seller_group_error(format('select public.seller_save_product_and_fulfilment(%L,%L::jsonb,''[]'',%L::jsonb,%L::jsonb,''{}'')',prod,payload||'{"product_name":"QA DIFFERENT"}',s,g),'purchased item is locked'));
