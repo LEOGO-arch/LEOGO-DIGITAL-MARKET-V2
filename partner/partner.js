@@ -2232,7 +2232,7 @@ $('#sellerProductForm').addEventListener('submit',async e=>{
   const productId=editingProduct?.id||null;
   rememberSellerEditor('product',productId||'');
   const uploadedThisAttempt=[];
-  let saveCommitted=false,saveAttempted=false;
+  let saveCommitted=false,saveAttempted=false,saveRejected=false;
 
   try{
     if(submitButton){submitButton.disabled=true;submitButton.textContent='Checking Product…';}
@@ -2359,7 +2359,11 @@ $('#sellerProductForm').addEventListener('submit',async e=>{
       p_campaign:modeSettings.campaign,
       p_zone_minutes:modeSettings.zoneMinutes
     });
-    if(error)throw error;
+    if(error){
+      // SQLSTATE confirms the transaction was rejected; a network error does not.
+      saveRejected=/^(?:22|23|28|42|P0)[0-9A-Z]{3}$/.test(String(error.code||''));
+      throw error;
+    }
     saveCommitted=true;
     assertSellerWrite(op);
 
@@ -2389,11 +2393,11 @@ $('#sellerProductForm').addEventListener('submit',async e=>{
     endSellerWrite(op);
     resetProductForm(true);
     openSellerView('products');
-    status($('#sellerProductSaveNotice'),visible?'Product saved and submitted to Admin.':'Product saved. Tap Refresh Products to update the list.', 'success');
+    status($('#sellerProductSaveNotice'),visible?(data?.campaign_id?'Product and Group Order settings saved together. Submitted to Admin.':'Product saved and submitted to Admin.'):'Product saved. Tap Refresh Products to update the list.', 'success');
     $('#sellerProductList')?.scrollIntoView({behavior:'smooth',block:'start'});
 
   }catch(err){
-    if(!saveAttempted&&!saveCommitted&&currentUser?.id===op.owner&&uploadedThisAttempt.length){
+    if((!saveAttempted||saveRejected)&&!saveCommitted&&currentUser?.id===op.owner&&uploadedThisAttempt.length){
       try{await client.storage.from('seller-product-media').remove(window.leogoPublicImages.mediaPaths(uploadedThisAttempt));}catch(cleanupError){console.warn('Media cleanup failed',cleanupError);}
     }
     console.error('Seller product save failed:',err);
