@@ -591,13 +591,15 @@ $$('[data-role-target]').forEach((button)=>button.addEventListener('click',()=>{
   if(target==='accommodation')openAccommodationRole();
 }));
 
-async function uploadSellerVerification(file,prefix){
+async function uploadSellerVerification(file,prefix,op=sellerWrite){
+  if(op)assertSellerWrite(op);
   if(!file)return null;
   if(file.size>8388608)throw new Error('Each business document must be 8 MB or smaller.');
   const ext=(file.name.split('.').pop()||'pdf').toLowerCase();
-  const path=currentUser.id+'/'+prefix+'-'+crypto.randomUUID()+'.'+ext;
+  const path=(op?.owner||currentUser.id)+'/'+prefix+'-'+crypto.randomUUID()+'.'+ext;
   const {error}=await client.storage.from('seller-verification').upload(path,file,{upsert:false});
   if(error)throw error;
+  if(op)assertSellerWrite(op);
   return path;
 }
 const normalisePhone=v=>{const d=String(v||'').replace(/\D/g,'');if(/^0[17]\d{8}$/.test(d))return '+254'+d.slice(1);if(/^254[17]\d{8}$/.test(d))return '+'+d;if(/^[17]\d{8}$/.test(d))return '+254'+d;return String(v||'').trim();};
@@ -631,22 +633,51 @@ async function renderSellerSubcounties(preferredCode=''){
   if(!options.length){
     $('#sellerSubCounty').innerHTML='<option value="">Loading sub-counties…</option>';
     const {data,error}=await client.from('kenya_subcounties').select('code,county_code,name').eq('is_active',true).eq('county_code',countyCode).order('name');
+    if($('#sellerCounty').value!==countyCode)return;
     if(!error && data?.length){
       kenyaSubcounties=[...kenyaSubcounties.filter((item)=>item.county_code!==countyCode),...data];
       options=data;
     }
   }
+  if($('#sellerCounty').value!==countyCode)return;
+  const selectedCode=preferredCode||$('#sellerSubCounty').value;
   $('#sellerSubCounty').innerHTML=options.length
     ? '<option value="">Select sub-county</option>'+options.map((item)=>'<option value="'+escapeHtml(item.code)+'">'+escapeHtml(item.name)+'</option>').join('')
     : '<option value="">No active sub-counties configured</option>';
   $('#sellerSubCounty').disabled=!options.length;
-  if(preferredCode && options.some((item)=>item.code===preferredCode))$('#sellerSubCounty').value=preferredCode;
+  if(selectedCode && options.some((item)=>item.code===selectedCode))$('#sellerSubCounty').value=selectedCode;
 }
 $('#sellerCounty').addEventListener('change',()=>renderSellerSubcounties());
 
 // Account lookup is read-only. Retry only temporary transport/server failures,
 // never authentication, permission or validation errors.
 let sellerLoadFlight=null;
+let sellerWrite=null;
+const sellerEditorKey=id=>'leogo:partner:seller-editor:v1:'+id;
+function readSellerEditor(){
+  try{return currentUser?JSON.parse(sessionStorage.getItem(sellerEditorKey(currentUser.id))||'null'):null;}catch(_){return null;}
+}
+function rememberSellerEditor(kind,productId=''){
+  if(!currentUser||activeRole!=='seller')return;
+  try{sessionStorage.setItem(sellerEditorKey(currentUser.id),JSON.stringify({kind,productId}));}catch(_){}
+}
+function clearSellerEditor(userId=currentUser?.id){
+  if(userId)try{sessionStorage.removeItem(sellerEditorKey(userId));}catch(_){}
+}
+function sellerWriteActive(){return Boolean(sellerWrite&&sellerWrite.owner===currentUser?.id&&activeRole==='seller');}
+function beginSellerWrite(form,button){
+  if(!currentUser||activeRole!=='seller'||sellerWriteActive())return null;
+  const op={owner:currentUser.id,form,button,original:button?.textContent};
+  sellerWrite=op;if(button)button.disabled=true;
+  return op;
+}
+function assertSellerWrite(op){
+  if(sellerWrite!==op||currentUser?.id!==op.owner||activeRole!=='seller')throw new Error('Your Seller session changed. Sign in and check the saved account or item before retrying.');
+}
+function endSellerWrite(op){
+  if(sellerWrite!==op)return;
+  sellerWrite=null;if(op.button){op.button.disabled=false;op.button.textContent=op.original;}
+}
 // Persist only a section name in this tab, scoped to the authenticated identity.
 const sellerNavigationKey=userId=>'leogo:partner:seller-navigation:v1:'+userId;
 function readSellerNavigation(userId=currentUser?.id){
@@ -701,12 +732,13 @@ async function fetchSellerAccount(flight){
 }
 function loadSeller(){
   const userId=currentUser?.id;
-  if(!userId||activeRole!=='seller')return Promise.resolve(false);
+  if(!userId||activeRole!=='seller'||sellerWriteActive())return Promise.resolve(false);
   if(sellerLoadFlight?.userId===userId)return sellerLoadFlight.promise;
   const flight={userId,generation:++sellerBootGeneration,controller:null,promise:null};
   sellerLoadFlight=flight;
   const isCurrent=()=>currentUser?.id===userId&&activeRole==='seller'&&sellerBootGeneration===flight.generation;
   const hadDashboard=sellerLoadedUserId===userId&&Boolean(seller)&&!sellerDashboard.hidden;
+  const hadRegistration=typeof sellerReg!=='undefined'&&sellerLoadedUserId===userId&&!sellerReg.hidden;
   const previousView=hadDashboard?$('.seller-content.active')?.dataset.sellerContent||$('[data-seller-content].active')?.dataset.sellerContent:readSellerNavigation()||'overview';
   flight.promise=(async()=>{
     try{
@@ -724,6 +756,7 @@ function loadSeller(){
         }
       }
       if(!isCurrent())return false;
+      if(sellerWriteActive()){hideSellerBoot();return false;}
       seller=account||null;
       sellerLoadedUserId=userId;
       renderSeller(readSellerNavigation()||previousView||'overview');
@@ -743,14 +776,19 @@ function loadSeller(){
       Promise.allSettled(Array.from({length:Math.min(3,loaders.length)},worker)).then(()=>{
         if(isCurrent()&&seller?.application_status==='approved'){
           try{renderProducts();}catch(error){console.error('Seller products render failed:',error);}
+          const editor=readSellerEditor();
+          if(!sellerWriteActive()&&readSellerNavigation()==='products'&&editor?.kind==='product'&&editor.productId&&$('#sellerProductForm')?.hidden){
+            editProduct(editor.productId).catch(error=>console.warn('Seller product editor recovery failed:',error));
+          }
         }
       });
       if(seller)Promise.resolve().then(()=>isCurrent()&&mountPartnerSubscription('seller',sellerDashboard)).catch(()=>{});
       return true;
     }catch(error){
       if(!isCurrent())return false;
-      if(hadDashboard&&sellerTransientError(error)){
-        showSellerBoot('Connection is slow. Your previously loaded dashboard is still visible; tap Retry to refresh it.',true);
+      if(sellerWriteActive()){hideSellerBoot();return false;}
+      if((hadDashboard||hadRegistration)&&sellerTransientError(error)){
+        showSellerBoot('Connection is slow. Your current Seller screen is still visible; tap Retry to refresh it.',true);
       }else{
         showSellerBootError(error);
       }
@@ -881,7 +919,9 @@ $('#providerDownloadEarnings')?.addEventListener('click',()=>{
 });
 
 function showRolePicker(){
+  if(sellerWriteActive())return;
   clearSellerNavigation();
+  clearSellerEditor();
   invalidateSellerBoot();
   document.body.classList.remove('cyber-role-open');
   activeRole='';
@@ -913,6 +953,8 @@ async function openSellerRole(){
   if(accommodationShell)accommodationShell.hidden=true;
   if(hero)hero.hidden=true;
 
+  // An already loaded seller can refresh in place; never conceal a live editor.
+  if(sellerLoadedUserId===currentUser.id){return loadSeller();}
   // Show visible feedback synchronously before any network request begins.
   sellerOnboarding.hidden=true;
   sellerDashboard.hidden=true;
@@ -971,6 +1013,9 @@ function openSellerView(view='overview'){
     ? ['overview','products','orders','aftersales','liability','reviews','flashsale','marketday','earnings','settlements','subscription','notifications','profile','data']
     : ['overview','subscription','notifications','profile','data'];
   const resolved=allowed.includes(view)?view:'overview';
+  if(sellerWriteActive()&&resolved!==readSellerNavigation())return;
+  if(resolved!=='profile'&&readSellerEditor()?.kind==='registration')clearSellerEditor();
+  if(resolved!=='products'&&readSellerEditor()?.kind==='product')clearSellerEditor();
   rememberSellerNavigation(resolved);
   sellerPendingArea.hidden=!seller||seller.application_status==='approved'||resolved!=='overview';
   if(seller&&resolved!=='profile')sellerReg.hidden=true;
@@ -999,11 +1044,15 @@ function renderSeller(view='overview'){
   const name=currentUser?.user_metadata?.full_name||currentUser?.email||'Partner';
   const state=seller?.application_status||'not_registered';
   const hasSeller=Boolean(seller);
+  const editor=readSellerEditor();
+  const registrationAllowed=!hasSeller||['approved','changes_requested','rejected'].includes(state);
+  const keepRegistration=registrationAllowed&&!sellerReg.hidden;
+  const reopenRegistration=registrationAllowed&&(keepRegistration||editor?.kind==='registration');
   $('#sellerWelcome').textContent=seller?.business_name||name;
   sellerShell.classList.toggle('seller-has-account',hasSeller);
-  sellerOnboarding.hidden=hasSeller;
+  sellerOnboarding.hidden=hasSeller||reopenRegistration;
   sellerDashboard.hidden=!hasSeller;
-  sellerReg.hidden=true;
+  sellerReg.hidden=!reopenRegistration;
   approvedArea.hidden=state!=='approved';
   sellerPendingArea.hidden=!hasSeller || state==='approved';
   const canCorrect=hasSeller&&['changes_requested','rejected'].includes(state);
@@ -1026,6 +1075,7 @@ function renderSeller(view='overview'){
     $('#sellerSubmittedAt').textContent=formatDate(seller.submitted_at);
     $('#sellerApprovedAt').textContent=formatDate(seller.approved_at);
     renderSellerSummary();
+    if(!keepRegistration){
     $('#sellerBusinessName').value=seller.business_name||'';
     $('#sellerOwnerName').value=seller.owner_name||'';
     $('#sellerIdNumber').value=seller.id_number||'';
@@ -1041,6 +1091,7 @@ function renderSeller(view='overview'){
     if(sellerPinStatus){sellerPinStatus.textContent=(seller.shop_latitude!=null&&seller.shop_longitude!=null)?'✓ Shop location pinned: '+seller.shop_latitude+', '+seller.shop_longitude:'Shop location not pinned yet.';}
     $('#sellerDescription').value=seller.business_description||'';
     $('#sellerBusinessIdDocument').required=!seller.business_id_document_path;
+    }
 
     if(['changes_requested','rejected'].includes(state)){
       const editButton=document.createElement('button');
@@ -1050,14 +1101,21 @@ function renderSeller(view='overview'){
       editButton.addEventListener('click',openSellerCorrection);
       $('#sellerRegistrationSummary').append(editButton);
     }
-    openSellerView(view);
-  }else if(currentUser){
+    openSellerView(reopenRegistration?'profile':view);
+    if(reopenRegistration)sellerReg.hidden=false;
+    if(state==='approved'&&view==='products'&&editor?.kind==='product'&&!editor.productId&&$('#sellerProductForm').hidden){
+      $('#sellerProductForm').hidden=false;
+      document.dispatchEvent(new CustomEvent('leogo:seller-product-draft-reopen'));
+    }
+  }else if(currentUser&&!keepRegistration){
     $('#sellerOwnerName').value=currentUser.user_metadata?.full_name||'';
   }
+  if(reopenRegistration&&!keepRegistration)document.dispatchEvent(new CustomEvent('leogo:seller-registration-reopen'));
 }
 function openSellerCorrection(){
   if(!seller||!['changes_requested','rejected'].includes(seller.application_status))return;
   openSellerView('profile');
+  rememberSellerEditor('registration');
   sellerReg.hidden=false;
   sellerReg.scrollIntoView({behavior:'smooth',block:'start'});
 }
@@ -1069,6 +1127,7 @@ $('#editApprovedSellerProfile')?.addEventListener('click',()=>{
   status($('#sellerProfileEditStatus'),'Edit the fields you want to change. Your current approved profile stays active until Admin approves the changes.');
   sellerReg.hidden=false;
   openSellerView('profile');
+  rememberSellerEditor('registration');
   sellerReg.scrollIntoView({behavior:'smooth',block:'start'});
 });
 $('#sellerNotificationsButton').addEventListener('click',()=>{if(seller)openSellerView('notifications');});
@@ -1405,7 +1464,7 @@ $('#sellerShopMapLink')?.addEventListener('change',(event)=>{
   if(coords)setSellerShopCoordinates(coords.lat,coords.lng,{source:'Coordinates detected from shared location'});
 });
 
-$('#showSellerRegistration').addEventListener('click',()=>{sellerOnboarding.hidden=true;sellerReg.hidden=false;sellerReg.scrollIntoView({behavior:'smooth'});});
+$('#showSellerRegistration').addEventListener('click',()=>{rememberSellerEditor('registration');sellerOnboarding.hidden=true;sellerReg.hidden=false;sellerReg.scrollIntoView({behavior:'smooth'});});
 
 sellerReg.addEventListener('submit',async e=>{
   e.preventDefault();const phone=normalisePhone($('#sellerPhone').value);
@@ -1413,8 +1472,21 @@ sellerReg.addEventListener('submit',async e=>{
   const shopLatitude=Number($('#sellerShopLatitude').value);
   const shopLongitude=Number($('#sellerShopLongitude').value);
   if(!Number.isFinite(shopLatitude)||shopLatitude<-90||shopLatitude>90||!Number.isFinite(shopLongitude)||shopLongitude<-180||shopLongitude>180){status($('#sellerRegistrationStatus'),'Pin the exact shop location and confirm valid latitude and longitude before submitting.','error');return;}
-  status($('#sellerRegistrationStatus'),'Uploading business documents…');
+  const op=beginSellerWrite(sellerReg,e.submitter||sellerReg.querySelector('button[type="submit"]'));if(!op)return;
+  rememberSellerEditor('registration');
+  const wasApproved=seller?.application_status==='approved';
+  const countyName=$('#sellerCounty').selectedOptions[0]?.textContent||'',subcountyName=$('#sellerSubCounty').selectedOptions[0]?.textContent||'';
+  if(op.button)op.button.textContent='Uploading documents…';
+  status($('#sellerRegistrationStatus'),'Uploading business documents. Please keep this page open…');
   try{
+    const sellerProfilePayload={
+      business_name:$('#sellerBusinessName').value.trim(),owner_name:$('#sellerOwnerName').value.trim(),
+      id_number:$('#sellerIdNumber').value.trim(),phone,
+      county_code:$('#sellerCounty').value,sub_county_code:$('#sellerSubCounty').value,
+      town:$('#sellerTown').value.trim(),location_details:$('#sellerLocation').value.trim(),
+      business_description:$('#sellerDescription').value.trim()||null,
+      shop_latitude:shopLatitude,shop_longitude:shopLongitude,shop_map_link:$('#sellerShopMapLink').value.trim()||null
+    };
     const businessIdFile=$('#sellerBusinessIdDocument').files[0];
     const existingBusinessId=seller?.business_id_document_path||null;
     if(!businessIdFile&&!existingBusinessId)throw new Error('Business ID / identification document is required.');
@@ -1426,23 +1498,15 @@ sellerReg.addEventListener('submit',async e=>{
       $('#sellerRegistrationCertificate').files[0]?uploadSellerVerification($('#sellerRegistrationCertificate').files[0],'registration-certificate'):Promise.resolve(seller?.registration_certificate_path||null),
       otherFiles.length?Promise.all(otherFiles.map((file,index)=>uploadSellerVerification(file,'permit-'+index))):Promise.resolve(seller?.other_permit_paths||[])
     ]);
-    const sellerProfilePayload={
-      business_name:$('#sellerBusinessName').value.trim(),owner_name:$('#sellerOwnerName').value.trim(),
-      id_number:$('#sellerIdNumber').value.trim(),phone,
-      county_code:$('#sellerCounty').value,sub_county_code:$('#sellerSubCounty').value,
-      town:$('#sellerTown').value.trim(),location_details:$('#sellerLocation').value.trim(),
-      business_description:$('#sellerDescription').value.trim()||null,
-      business_id_document_path:businessIdPath,business_licence_path:businessLicencePath,
-      registration_certificate_path:registrationCertificatePath,other_permit_paths:otherPermitPaths,
-      shop_latitude:shopLatitude,shop_longitude:shopLongitude,shop_map_link:$('#sellerShopMapLink').value.trim()||null
-    };
-    status($('#sellerRegistrationStatus'),seller?.application_status==='approved'?'Sending profile changes to LEOGO Admin…':'Submitting seller application…');
-    const {error}=seller?.application_status==='approved'
+    assertSellerWrite(op);
+    Object.assign(sellerProfilePayload,{business_id_document_path:businessIdPath,business_licence_path:businessLicencePath,registration_certificate_path:registrationCertificatePath,other_permit_paths:otherPermitPaths});
+    status($('#sellerRegistrationStatus'),wasApproved?'Sending profile changes to LEOGO Admin…':'Submitting seller application…');
+    const {error}=wasApproved
       ? await client.rpc('partner_submit_profile_change',{p_partner_type:'seller',p_payload:sellerProfilePayload})
       : await client.rpc('submit_seller_application',{
           p_business_name:sellerProfilePayload.business_name,p_owner_name:sellerProfilePayload.owner_name,
           p_id_number:sellerProfilePayload.id_number,p_phone:phone,
-          p_county:$('#sellerCounty').selectedOptions[0]?.textContent||'',p_sub_county:$('#sellerSubCounty').selectedOptions[0]?.textContent||'',
+          p_county:countyName,p_sub_county:subcountyName,
           p_town:sellerProfilePayload.town,p_location_details:sellerProfilePayload.location_details,
           p_business_description:sellerProfilePayload.business_description,
           p_county_code:sellerProfilePayload.county_code,p_sub_county_code:sellerProfilePayload.sub_county_code,
@@ -1451,8 +1515,13 @@ sellerReg.addEventListener('submit',async e=>{
           p_shop_latitude:shopLatitude,p_shop_longitude:shopLongitude,p_shop_map_link:sellerProfilePayload.shop_map_link
         });
     if(error)throw error;
-  }catch(error){status($('#sellerRegistrationStatus'),error.message||'Seller application could not be submitted.','error');return;}
-  if(seller?.application_status==='approved'){
+    assertSellerWrite(op);
+  }catch(error){if(currentUser?.id===op.owner&&sellerWrite===op)status($('#sellerRegistrationStatus'),error.message||'Seller application could not be submitted. Your form is still open.','error');return;}
+  finally{endSellerWrite(op);}
+  if(currentUser?.id!==op.owner||activeRole!=='seller')return;
+  clearSellerEditor();
+  document.dispatchEvent(new CustomEvent('leogo:seller-registration-saved'));
+  if(wasApproved){
     status($('#sellerRegistrationStatus'),'Profile changes sent to LEOGO Admin. Your current approved Seller profile remains active until approval.','success');
     status($('#sellerProfileEditStatus'),'Profile changes are awaiting Admin approval. Your current approved profile is still active.','success');
     sellerReg.hidden=true;
@@ -1461,10 +1530,15 @@ sellerReg.addEventListener('submit',async e=>{
   }else{
     status($('#sellerRegistrationStatus'),'Seller application submitted to LEOGO Admin for approval.','success');
     const loaded=await loadSeller();
+    if(currentUser?.id!==op.owner||activeRole!=='seller')return;
     if(loaded&&seller){
       sellerReg.hidden=true;
       sellerDashboard.hidden=false;
       sellerDashboard.scrollIntoView({behavior:'smooth'});
+    }else{
+      sellerReg.hidden=false;
+      status($('#sellerRegistrationStatus'),'Application submitted successfully. Seller account status could not refresh; tap Retry instead of resubmitting.','success');
+      if(op.button)op.button.disabled=true;
     }
   }
 });
@@ -1473,6 +1547,8 @@ sellerReg.addEventListener('submit',async e=>{
 sellerDocsForm.addEventListener('submit',async e=>{
   e.preventDefault();
   if(!seller)return;
+  const op=beginSellerWrite(sellerDocsForm,e.submitter||sellerDocsForm.querySelector('button[type="submit"]'));if(!op)return;
+  if(op.button)op.button.textContent='Uploading documents…';
   try{
     status($('#sellerVerificationDocumentsStatus'),'Uploading verification documents…');
     const businessIdFile=$('#dashboardBusinessIdDocument').files[0];
@@ -1486,6 +1562,7 @@ sellerDocsForm.addEventListener('submit',async e=>{
       $('#dashboardRegistrationCertificate').files[0]?uploadSellerVerification($('#dashboardRegistrationCertificate').files[0],'registration-certificate'):Promise.resolve(seller.registration_certificate_path||null),
       otherFiles.length?Promise.all(otherFiles.map((file,index)=>uploadSellerVerification(file,'permit-'+index))):Promise.resolve(seller.other_permit_paths||[])
     ]);
+    assertSellerWrite(op);
     const {error}=await client.rpc('update_seller_verification_documents',{
       p_business_id_document_path:businessIdPath,
       p_business_licence_path:businessLicencePath,
@@ -1493,10 +1570,13 @@ sellerDocsForm.addEventListener('submit',async e=>{
       p_other_permit_paths:otherPermitPaths
     });
     if(error)throw error;
+    assertSellerWrite(op);
     status($('#sellerVerificationDocumentsStatus'),'Verification documents saved for Admin review.','success');
-    e.target.reset();
+    sellerDocsForm.reset();
+    endSellerWrite(op);
     await loadSeller();
-  }catch(error){status($('#sellerVerificationDocumentsStatus'),error.message||'Documents could not be saved.','error');}
+  }catch(error){if(sellerWrite===op)status($('#sellerVerificationDocumentsStatus'),error.message||'Documents could not be saved.','error');}
+  finally{endSellerWrite(op);}
 });
 
 function sellerReviewStars(rating){
@@ -1757,17 +1837,23 @@ function addVariantRow(v={}){
   $('#variantRows').append(row);
 }
 
-async function uploadImage(file,prefix){
+async function uploadImage(file,prefix,op=sellerWrite){
+  if(op)assertSellerWrite(op);
+  const owner=op?.owner||currentUser?.id;
   if(!file)return null;
   if(file.size>6291456)throw new Error('Each image must be 6 MB or smaller.');
   const images=window.leogoPublicImages;
   const full=await images.optimize(file),thumb=await images.optimize(file,{max:360,quality:.76,target:55*1024});
-  const path=currentUser.id+'/'+prefix+'-'+crypto.randomUUID()+'-opt.webp';
+  if(op)assertSellerWrite(op);
+  if(!owner||currentUser?.id!==owner)throw new Error('Your Seller session changed.');
+  const path=owner+'/'+prefix+'-'+crypto.randomUUID()+'-opt.webp';
   const thumbnail=images.thumbPath(path),bucket=client.storage.from('seller-product-media');
   const {error}=await bucket.upload(path,full,{upsert:false,contentType:'image/webp',cacheControl:'86400'});
   if(error)throw error;
+  if(op)assertSellerWrite(op);
   const result=await bucket.upload(thumbnail,thumb,{upsert:false,contentType:'image/webp',cacheControl:'86400'});
-  if(result.error){await bucket.remove([path]).catch(()=>{});throw result.error;}
+  if(result.error){if(currentUser?.id===owner)await bucket.remove([path]).catch(()=>{});throw result.error;}
+  if(op)assertSellerWrite(op);
   return path;
 }
 const publicUrl=path=>path?client.storage.from('seller-product-media').getPublicUrl(path).data.publicUrl:'';
@@ -2024,11 +2110,13 @@ $('#sellerFlashSaleForm').addEventListener('submit',async e=>{
 });
 
 function resetProductForm(hide=true){
+  if(sellerWriteActive())return;
+  if(hide)clearSellerEditor();
   editingProduct=null;$('#sellerProductForm').reset();$('#productPrice').required=true;$('#sellerProductId').value='';$('#productFormTitle').textContent='Add Product / Item';$('#cancelProductEdit').hidden=true;$('#variantRows').innerHTML='';$('#variantSection').hidden=true;$('#lppFields').hidden=true;$('#productOtherUnitWrap').hidden=true;$('#productCustomCategoryWrap').hidden=true;$('#productCustomSubcategoryWrap').hidden=true;$('#productCustomCategory').required=false;$('#productCustomSubcategory').required=false;renderSubcategories();status($('#productFormStatus'));
   if(hide)$('#sellerProductForm').hidden=true;
 }
 $('#cancelProductEdit').addEventListener('click',()=>resetProductForm(true));
-$('#showSellerProductForm').addEventListener('click',()=>{resetProductForm(false);$('#sellerProductForm').hidden=false;$('#sellerProductForm').scrollIntoView({behavior:'smooth',block:'start'});});
+$('#showSellerProductForm').addEventListener('click',()=>{if(sellerWriteActive())return;resetProductForm(false);rememberSellerEditor('product');$('#sellerProductForm').hidden=false;$('#sellerProductForm').scrollIntoView({behavior:'smooth',block:'start'});});
 $('#sellerProductList').addEventListener('click',async event=>{
   const button=event.target.closest('[data-edit-product]');
   if(!button)return;
@@ -2060,6 +2148,7 @@ $('#refreshSellerProducts').addEventListener('click',async()=>{
 
 function localInput(iso){if(!iso)return'';const d=new Date(iso);const off=d.getTimezoneOffset();return new Date(d.getTime()-off*60000).toISOString().slice(0,16);}
 async function editProduct(id){
+  if(sellerWriteActive())return;
   try{
     let p=products.find(x=>x.id===id);
 
@@ -2117,6 +2206,7 @@ async function editProduct(id){
     $('#cancelProductEdit').hidden=false;
     $('#sellerProductForm').hidden=false;
     openSellerView('products');
+    rememberSellerEditor('product',p.id);
 
     requestAnimationFrame(()=>{
       $('#sellerProductForm').scrollIntoView({behavior:'smooth',block:'start'});
@@ -2138,9 +2228,11 @@ $('#sellerProductForm').addEventListener('submit',async e=>{
   }
 
   const submitButton=e.submitter||$('#sellerProductForm button[type="submit"]');
-  const originalText=submitButton?.textContent||'Save Product';
+  const op=beginSellerWrite($('#sellerProductForm'),submitButton);if(!op)return;
+  const productId=editingProduct?.id||null;
+  rememberSellerEditor('product',productId||'');
   const uploadedThisAttempt=[];
-  let saveCommitted=false;
+  let saveCommitted=false,saveAttempted=false,saveRejected=false;
 
   try{
     if(submitButton){submitButton.disabled=true;submitButton.textContent='Checking Product…';}
@@ -2193,7 +2285,8 @@ $('#sellerProductForm').addEventListener('submit',async e=>{
     status($('#productFormStatus'),'Uploading product and variant pictures…');
 
     const uploadTracked=async(file,prefix)=>{
-      const path=await uploadImage(file,prefix);
+      assertSellerWrite(op);
+      const path=await uploadImage(file,prefix,op);
       if(path)uploadedThisAttempt.push(path);
       return path;
     };
@@ -2257,18 +2350,24 @@ $('#sellerProductForm').addEventListener('submit',async e=>{
     if(submitButton)submitButton.textContent='Saving Product…';
     status($('#productFormStatus'),'Saving product with '+variants.length+' variant'+(variants.length===1?'':'s')+'…');
 
+    assertSellerWrite(op);saveAttempted=true;
     const {data,error}=await client.rpc('seller_save_product_and_fulfilment',{
-      p_product_id:editingProduct?.id||null,
+      p_product_id:productId,
       p_product:productPayload,
       p_variants:variants,
       p_shipping:modeSettings.shipping,
       p_campaign:modeSettings.campaign,
       p_zone_minutes:modeSettings.zoneMinutes
     });
-    if(error)throw error;
+    if(error){
+      // SQLSTATE confirms the transaction was rejected; a network error does not.
+      saveRejected=/^(?:22|23|28|42|P0)[0-9A-Z]{3}$/.test(String(error.code||''));
+      throw error;
+    }
     saveCommitted=true;
+    assertSellerWrite(op);
 
-    const savedProductId=data?.product_id||editingProduct?.id||null;
+    const savedProductId=data?.product_id||productId||null;
     const savedCount=Number(data?.variant_count??variants.length);
 
     // All selling, shipping and campaign settings have already committed atomically.
@@ -2286,30 +2385,28 @@ $('#sellerProductForm').addEventListener('submit',async e=>{
     );
 
     try{await window.leogoProductModes.refreshSavedProduct();}catch(refreshError){console.warn('Saved product settings refresh failed:',refreshError);}
+    assertSellerWrite(op);
     const refreshed=await loadProducts({focusProductId:savedProductId});
+    assertSellerWrite(op);
     const visible=Boolean(savedProductId&&refreshed.some(product=>product.id===savedProductId));
+    // Reset synchronously before allowing the next item. A delayed timer could reset the next editor.
+    endSellerWrite(op);
+    resetProductForm(true);
+    openSellerView('products');
+    status($('#sellerProductSaveNotice'),visible?(data?.campaign_id?'Product and Group Order settings saved together. Submitted to Admin.':'Product saved and submitted to Admin.'):'Product saved. Tap Refresh Products to update the list.', 'success');
+    $('#sellerProductList')?.scrollIntoView({behavior:'smooth',block:'start'});
 
-    if(visible){
-      $('#sellerProductForm').hidden=true;
-      openSellerView('products');
-      const list=$('#sellerProductList');
-      if(list)list.scrollIntoView({behavior:'smooth',block:'start'});
-      window.setTimeout(()=>resetProductForm(true),500);
-    }else{
-      status(
-        $('#productFormStatus'),
-        'Product was saved, but the product list did not refresh. Use Refresh Products; your saved data is safe.',
-        'error'
-      );
-    }
   }catch(err){
-    if(!saveCommitted&&uploadedThisAttempt.length){
+    if((!saveAttempted||saveRejected)&&!saveCommitted&&currentUser?.id===op.owner&&uploadedThisAttempt.length){
       try{await client.storage.from('seller-product-media').remove(window.leogoPublicImages.mediaPaths(uploadedThisAttempt));}catch(cleanupError){console.warn('Media cleanup failed',cleanupError);}
     }
     console.error('Seller product save failed:',err);
-    status($('#productFormStatus'),err?.message||'Product could not be saved.','error');
+    if(sellerWrite===op&&currentUser?.id===op.owner){
+      if(saveCommitted){endSellerWrite(op);resetProductForm(true);status($('#sellerProductSaveNotice'),'Product saved. Refresh Products to confirm the list.','success');}
+      else status($('#productFormStatus'),saveAttempted&&sellerTransientError(err)?'Could not confirm the save. Refresh Products before retrying to avoid duplicate items.':err?.message||'Product could not be saved. Your form remains open.','error');
+    }
   }finally{
-    if(submitButton){submitButton.disabled=false;submitButton.textContent=originalText;}
+    endSellerWrite(op);
   }
 });
 
@@ -6172,7 +6269,12 @@ async function applyPartnerSession(session){
     for(const form of [premiumReg,$('#premiumPublicProfileEditForm')]){form?.reset();form?.querySelectorAll('[data-existing-path]').forEach(node=>delete node.dataset.existingPath);}
     for(const id of ['premiumPublicProfileSummary','premiumApplicationSummary','premiumRequestList','premiumNotificationList','premiumPendingBilling'])$('#'+id)?.replaceChildren();
     if($('#premiumPendingPaymentStatus'))$('#premiumPendingPaymentStatus').textContent='';
-    if(currentUser)clearSellerNavigation(currentUser.id);
+    if(currentUser){
+      clearSellerNavigation(currentUser.id);clearSellerEditor(currentUser.id);
+      if(sellerWrite)endSellerWrite(sellerWrite);
+      sellerReg.reset();sellerReg.hidden=true;sellerDocsForm.reset();
+      resetProductForm(true);
+    }
     invalidateSellerBoot();
     if(currentUser&&incomingUser&&currentUser.id!==incomingUser.id){
       seller=null;products=[];sellerOrders=[];sellerReviews=[];settlementAccounts=[];sellerSettlements=[];settlementRequests=[];partnerNotifications=[];sellerEarningsReport=null;
