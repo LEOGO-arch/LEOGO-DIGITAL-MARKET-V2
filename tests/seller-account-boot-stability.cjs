@@ -45,3 +45,27 @@ test('confirmed empty account opens onboarding; a transient refresh preserves vi
 test('same seller identity SIGNED_IN and INITIAL_SESSION are handled without reopening role',()=>{
  assert.match(source,/activeRole==='seller'&&s\?\.user&&currentUser\?\.id===s\.user\.id&&\['SIGNED_IN','INITIAL_SESSION'\]\.includes\(event\)/);
 });
+
+test('in-progress upload prevents stale account response from re-rendering editor',async()=>{
+ const first=deferred(),h=harness([()=>first.promise]);
+ const refresh=h.context.load();const form={hidden:false},button={disabled:false,textContent:'Save'};
+ const op=h.context.beginSellerWrite(form,button);assert.ok(op);assert.equal(button.disabled,true);
+ assert.equal(h.context.beginSellerWrite(form,button),null);
+ assert.equal(await h.context.load(),false);assert.equal(h.calls.length,1);
+ first.resolve({data:{application_status:'approved'}});
+ assert.equal(await refresh,false);assert.equal(h.renders.length,0);
+ h.context.endSellerWrite(op);assert.equal(button.disabled,false);
+});
+test('write cannot continue after account changes',()=>{
+ const h=harness([]);const op=h.context.beginSellerWrite({},null);
+ h.context.currentUser={id:'other'};assert.throws(()=>h.context.assertSellerWrite(op),/session changed/);
+ h.context.endSellerWrite(op);
+});
+test('seller registration refresh preserves the open form and selected file',()=>{
+ const nodes=new Map(),fields=id=>{if(!nodes.has(id))nodes.set(id,{value:'',dataset:{},hidden:false});return nodes.get(id);};
+ const reg={hidden:false};const file={name:'permit.pdf'};fields('#sellerBusinessName').value='in progress';fields('#sellerBusinessIdDocument').files=[file];
+ const c=vm.createContext({sellerReg:reg,seller:{application_status:'approved',business_name:'old profile'},currentUser:{id:'a'},sellerShell:{classList:{toggle(){}}},sellerDashboard:{},sellerOnboarding:{},approvedArea:{},sellerPendingArea:{},sellerDocsForm:{},
+ $:fields,$$:()=>[],hideSellerBoot(){},readSellerEditor:()=>({kind:'registration'}),renderSellerSummary(){},formatDate(){},sellerStatusCopy(){},openSellerView(){},document:{dispatchEvent(){}},CustomEvent:class{}});
+ vm.runInContext(source.slice(source.indexOf('function renderSeller('),source.indexOf('function openSellerCorrection(')),c);
+ c.renderSeller('profile');assert.equal(reg.hidden,false);assert.equal(fields('#sellerBusinessName').value,'in progress');assert.equal(fields('#sellerBusinessIdDocument').files[0],file);
+});

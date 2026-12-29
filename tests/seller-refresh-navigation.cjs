@@ -21,6 +21,6 @@ const part=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf
  assert.match(source,/if\(currentUser&&readSellerNavigation\(\)\)activeRole='seller'/);
  assert.match(source,/renderSeller\(readSellerNavigation\(\)\|\|previousView\|\|'overview'\)/);
  assert.match(source,/rememberSellerNavigation\(resolved\)/);
- assert.match(source,/function showRolePicker\(\)\{\s*clearSellerNavigation\(\)/);
+ assert.match(source,/function showRolePicker\(\)\{\s*if\(sellerWriteActive\(\)\)return;\s*clearSellerNavigation\(\)/);
  console.log('Seller refresh navigation: account isolation, role exit, concurrent auth events and restored section passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
