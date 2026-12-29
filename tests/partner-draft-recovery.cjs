@@ -6,7 +6,7 @@ const portal=read('partner/partner.js');
 const drafts=read('partner/draft-recovery.js');
 const html=read('partner/index.html');
 assert.match(portal,/\['TOKEN_REFRESHED','USER_UPDATED'\]\.includes\(event\)&&s\?\.user&&currentUser\?\.id===s\.user\.id/);
-assert.match(html,/draft-recovery\.js\?v=partner-drafts-1/);
+assert.match(html,/draft-recovery\.js\?v=seller-upload-stability-20261229/);
 for(const name of ['sellerProductForm','providerServiceForm','transportVehicleForm','accommodationPropertyForm','accommodationUnitForm','cyberProductForm','cyberServiceForm','healthMedicineProductForm','healthSpecialistServiceForm']){
  assert.match(drafts,new RegExp(`'${name}'`));
  assert.ok(html.includes(`id="${name}"`),`${name} does not exist`);

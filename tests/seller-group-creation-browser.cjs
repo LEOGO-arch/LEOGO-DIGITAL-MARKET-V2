@@ -12,7 +12,7 @@ const read=p=>fs.readFileSync(path.join(root,p),'utf8');
   const html=read('partner/index.html'),src=read('partner/partner.js');
   const st=html.indexOf('<form id="sellerProductForm"'),en=html.indexOf('</form>',st);
   assert.ok(st>=0&&en>st);
-  await page.setContent('<body><main><div id="sellerShell"><nav></nav><div class="seller-content">'+html.slice(st,en+7).replace('class="panel product-form" hidden','class="panel product-form"')+'<div id="sellerProductList"></div></div></div></main></body>');
+  await page.setContent('<body><main><div id="sellerShell"><nav></nav><div class="seller-content">'+html.slice(st,en+7).replace('class="panel product-form" hidden','class="panel product-form"')+'<div id="sellerProductSaveNotice"></div><div id="sellerProductList"></div></div></div></main></body>');
   await page.evaluate(()=>{
     window.calls=[];window.events=0;window.cleaned=0;window.startedUploads=0;window.failSave=true;
     window.leogoRouteDelivery={sellerPayload:()=>({county_code:'QA',sub_county_code:'QA-1',weight_min_kg:1,weight_max_kg:2,length_cm:20,width_cm:10,height_cm:10})};
@@ -25,7 +25,7 @@ const read=p=>fs.readFileSync(path.join(root,p),'utf8');
         window.calls.push({name,args});
         if(name==='seller_get_own_account')return {data:{application_status:'approved'}};
         if(name==='seller_save_product_and_fulfilment'){
-          if(window.failSave)return {error:{message:'QA Atomic campaign save rejected'}};
+          if(window.failSave)return {error:{message:'QA Atomic campaign save rejected',code:'23514'}};
           return {data:{product_id:'qa-product',campaign_id:'qa-campaign',variant_count:0,group_approval_status:'pending'}};
         }
         if(name==='seller_list_group_orders')return {data:[{id:'qa-campaign',product_id:'qa-product',product_name:'QA Group Item',campaign_reference:'QA-GRP',status:'collecting_orders',group_approval_status:'pending',product_approval_status:'pending',minimum_quantity:3,quantity_committed:0,participant_count:0,customer_unit_price_kes:120,delivery_lead_days:5}]};
@@ -39,17 +39,21 @@ const read=p=>fs.readFileSync(path.join(root,p),'utf8');
   const start=src.indexOf("$('#sellerProductForm').addEventListener('submit',async e=>");
   const end=src.indexOf('/* SERVICE PROVIDER MODULE',start);
   assert.ok(start>=0&&end>start);
-  await page.evaluate(source=>{
+  const helpers=src.slice(src.indexOf('let sellerWrite=null;'),src.indexOf('// Persist only a section name'));
+  await page.evaluate(({source,helpers})=>{
     new Function(`
       const $=s=>document.querySelector(s);
       const seller={application_status:'approved'}, editingProduct=null, categories=[],subcategories=[];
       const client=window.mockSellerClient;
+      const currentUser={id:'qa-seller'},activeRole='seller';
+      const sellerTransientError=error=>error?.message==='Failed to fetch';
+      ${helpers}
       const status=(el,message)=>{el.textContent=message;};
       const uploadImage=async()=>{window.startedUploads++;return 'qa-test-image.png';};
-      const loadProducts=async()=>[{id:'qa-product'}];const openSellerView=()=>{};const resetProductForm=()=>{};
+      const loadProducts=async()=>[{id:'qa-product'}];const openSellerView=()=>{};const resetProductForm=()=>{document.querySelector('#sellerProductForm').hidden=true;};
       ${source}
     `)();
-  },src.slice(start,end));
+  },{source:src.slice(start,end),helpers});
   await page.locator('#productName').fill('QA Group Item');
   await page.locator('#productDetails').fill('QA test description');
   await page.locator('#productCategory').selectOption({label:'GROCERIES'});
@@ -83,7 +87,7 @@ const read=p=>fs.readFileSync(path.join(root,p),'utf8');
   assert.equal(calls[1].args.p_campaign.customer_unit_price_kes,120);
   assert.equal(calls[1].args.p_campaign.delivery_lead_days,5);
   assert.equal(calls[1].args.p_shipping.moq_minimum_quantity,3);
-  assert.match(await page.locator('#productFormStatus').textContent(),/Group Order settings saved together/);
+  assert.match(await page.locator('#sellerProductSaveNotice').textContent(),/Group Order settings saved together/);
   await page.locator('#openSellerGroupOrders').click();
   await page.waitForFunction(()=>document.querySelector('#sellerGroupOrderList').textContent.includes('Publication: pending'));
 

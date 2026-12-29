@@ -5,7 +5,7 @@
  const client=window.leogoPartnerClient;
  if(!client)return;
  const formIds=[
-  'sellerProductForm','providerServiceForm','transportVehicleForm',
+  'sellerRegistrationForm','sellerProductForm','providerServiceForm','transportVehicleForm',
   'accommodationPropertyForm','accommodationUnitForm',
   'cyberProductForm','cyberServiceForm',
   'healthMedicineProductForm','healthSpecialistServiceForm'
@@ -14,9 +14,11 @@
  const pending=new Map();
  const formFor=id=>document.getElementById(id);
  const key=id=>`leogo:partner-item-draft:v1:${userId}:${id}`;
- const safeGet=id=>{try{return JSON.parse(localStorage.getItem(key(id))||'null');}catch(_){return null;}};
+ const storageFor=id=>id==='sellerRegistrationForm'?sessionStorage:localStorage;
+ const safeGet=id=>{try{return JSON.parse(storageFor(id).getItem(key(id))||'null');}catch(_){return null;}};
+ const registrationFields=new Set(['sellerBusinessName','sellerCounty','sellerSubCounty','sellerTown']);
  const fields=form=>Array.from(form.querySelectorAll('input,select,textarea'))
-  .filter(el=>el.type!=='file'&&el.type!=='password'&&el.type!=='hidden'&&el.type!=='submit'&&el.type!=='button'
+  .filter(el=>(form.id!=='sellerRegistrationForm'||registrationFields.has(el.id))&&el.type!=='file'&&el.type!=='password'&&el.type!=='hidden'&&el.type!=='submit'&&el.type!=='button'
    &&!el.disabled&&!el.readOnly&&!/(password|identity|national.?id|passport|payment.?ref|account.?number|secret|token|phone|email)/i.test(`${el.id} ${el.name}`)
    &&!el.matches('[data-variant-name],[data-variant-price],[data-variant-qty]'));
  const formSnapshot=form=>({
@@ -35,18 +37,19 @@
   const exists=Boolean(userId&&safeGet(form.id));
   if(restore)restore.disabled=!exists;
   if(discard)discard.disabled=!exists;
-  if(exists)show(form,'Saved on this device. Restore when needed; reselect image/document files after recovery.');
+  if(exists)show(form,form.id==='sellerRegistrationForm'?'Business name and area saved in this tab. Private details and documents must be re-entered after a full reload.':'Saved on this device. Restore when needed; reselect image/document files after recovery.');
  };
  const save=form=>{
   if(!userId||restoring)return;
   try{
-   localStorage.setItem(key(form.id),JSON.stringify(formSnapshot(form)));
+   storageFor(form.id).setItem(key(form.id),JSON.stringify(formSnapshot(form)));
    update(form);
   }catch(_){show(form,'Local draft could not be saved (browser storage is unavailable or full).');}
  };
  const clear=form=>{
   if(!userId)return;
-  try{localStorage.removeItem(key(form.id));}catch(_){}
+  clearTimeout(pending.get(form.id));pending.delete(form.id);
+  try{storageFor(form.id).removeItem(key(form.id));}catch(_){}
   update(form);show(form,'Local draft discarded.');
  };
  const restore=form=>{
@@ -75,39 +78,50 @@
      row.querySelector('[data-variant-qty]').value=v.qty;
     }
    }
-   show(form,'Draft restored. Check values and reselect images before submitting.');
+   show(form,form.id==='sellerRegistrationForm'?'Business draft restored. Re-enter private identification, contact and pin details and reselect documents if needed.':'Draft restored. Check values and reselect images before submitting.');
   }finally{restoring=false;}
  };
  const init=()=>{
   for(const id of formIds){
-   const form=formFor(id);if(!form||form.dataset.draftRecoveryInstalled)return;
+   const form=formFor(id);if(!form||form.dataset.draftRecoveryInstalled)continue;
    form.dataset.draftRecoveryInstalled='true';
    const actions=document.createElement('div');actions.className='partner-draft-actions';
    actions.innerHTML='<button type="button" class="secondary" data-draft-save>Save Draft</button><button type="button" class="secondary" data-draft-restore>Restore Draft</button><button type="button" class="secondary" data-draft-discard>Discard Draft</button><small data-draft-info role="status" aria-live="polite">Drafts are stored on this device, not submitted to LEOGO. Uploaded files cannot be saved.</small>';
    const mount=id==='sellerProductForm'?form.querySelector('#sellerProductDraftTools'):null;
    (mount||form).append(actions);
    form.addEventListener('input',event=>{
-    if(event.target?.type==='file'||restoring)return;
-    clearTimeout(pending.get(id));pending.set(id,setTimeout(()=>save(form),500));
+    if(event.target?.type==='file'||restoring||!userId)return;
+    clearTimeout(pending.get(id));const owner=userId;pending.set(id,setTimeout(()=>{pending.delete(id);if(userId===owner)save(form);},500));
    });
-   form.addEventListener('change',event=>{if(event.target?.type!=='file'&&!restoring)save(form);});
+   form.addEventListener('change',event=>{if(!restoring&&userId){clearTimeout(pending.get(id));pending.delete(id);save(form);}});
    actions.querySelector('[data-draft-save]').addEventListener('click',()=>save(form));
    actions.querySelector('[data-draft-restore]').addEventListener('click',()=>restore(form));
    actions.querySelector('[data-draft-discard]').addEventListener('click',()=>clear(form));
    update(form);
   }
  };
- window.addEventListener('pagehide',()=>{for(const id of formIds){const form=formFor(id);if(form&&pending.has(id))save(form);}});
+ window.addEventListener('pagehide',()=>{for(const id of formIds){const form=formFor(id);if(form&&pending.has(id)){clearTimeout(pending.get(id));pending.delete(id);save(form);}}});
  document.addEventListener('leogo:seller-product-saved',()=>{const form=formFor('sellerProductForm');if(form)clear(form);});
+ document.addEventListener('leogo:seller-registration-saved',()=>{const form=formFor('sellerRegistrationForm');if(form)clear(form);});
+ const requested=new Set();
+ let authGeneration=0;
+ function recover(id){const form=formFor(id);if(!form||form.hidden)return;if(!userId){requested.add(id);return;}if(safeGet(id))restore(form);requested.delete(id);}
+ document.addEventListener('leogo:seller-registration-reopen',()=>recover('sellerRegistrationForm'));
+ document.addEventListener('leogo:seller-product-draft-reopen',()=>recover('sellerProductForm'));
  client.auth.onAuthStateChange((event,session)=>{
   if(['SIGNED_OUT','SIGNED_IN','INITIAL_SESSION','TOKEN_REFRESHED','USER_UPDATED'].includes(event)){
+   authGeneration++;
    const next=session?.user?.id||'';
-   if(next!==userId){userId=next;for(const id of formIds){const form=formFor(id);if(form)update(form);}}
+   if(event==='INITIAL_SESSION'&&!next&&userId)return;
+   if(next!==userId){for(const timer of pending.values())clearTimeout(timer);pending.clear();if(userId)requested.clear();userId=next;for(const id of formIds){const form=formFor(id);if(form)update(form);}for(const id of [...requested])recover(id);}
   }
  });
  init();
+ const initialGeneration=authGeneration;
  client.auth.getSession().then(({data})=>{
-  userId=data?.session?.user?.id||'';
+  if(authGeneration!==initialGeneration)return;
+  if(!userId)userId=data?.session?.user?.id||'';
   for(const id of formIds){const form=formFor(id);if(form)update(form);}
+  for(const id of [...requested])recover(id);
  }).catch(()=>{});
 })();
