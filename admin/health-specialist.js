@@ -85,12 +85,20 @@
         (row.payment_message?'<div class="admin-health-payment-message"><small>Customer payment confirmation / reference</small><p>'+esc(row.payment_message)+'</p></div>':'')+
         (row.customer_notes?'<div class="admin-health-payment-message"><small>Customer notes</small><p>'+esc(row.customer_notes)+'</p></div>':'')+
         (row.admin_notes?'<div class="admin-health-note">Admin note: '+esc(row.admin_notes)+'</div>':'')+
+        (row.refund_status==='pending'?'<div class="admin-health-note">Refund due '+money(row.booking_fee_kes)+'</div><button type="button" data-specialist-refund="'+esc(row.id)+'">Record verified refund</button>':row.refund_status==='recorded'?'<div class="admin-health-note">Refund recorded</div>':'')+
         (row.payment_status==='submitted'
           ? '<div class="admin-health-specialist-booking-actions"><button type="button" data-health-specialist-payment-action="verify" data-health-specialist-booking-id="'+esc(row.id)+'">Verify Booking Fee</button><button type="button" class="danger" data-health-specialist-payment-action="reject" data-health-specialist-booking-id="'+esc(row.id)+'">Reject Payment</button></div>'
           : '')+
       '</article>'
     ).join('');
 
+    $$('[data-specialist-refund]',target).forEach(b=>b.addEventListener('click',async()=>{
+      const row=bookings.find(r=>r.id===b.dataset.specialistRefund);if(!row)return;
+      const ref=window.prompt('Actual independently verified refund transfer reference:','');if(!ref)return;
+      const amount=window.prompt('Actual transferred amount (expected '+row.booking_fee_kes+'):','');if(amount===null||Number(amount)!==Number(row.booking_fee_kes))return;
+      const phone=window.prompt('Verified original payer and refund recipient (+254…):','');if(!phone)return;
+      b.disabled=true;try{const {error}=await db.rpc('admin_record_health_specialist_refund',{p_booking_id:row.id,p_amount:Number(amount),p_reference:ref,p_recipient:phone});if(error)throw error;await load();}catch(e){window.alert(e.message||'Refund recording failed.');}finally{b.disabled=false;}
+    }));
     $$('[data-health-specialist-payment-action]',target).forEach((button)=>button.addEventListener('click',async()=>{
       const decision=button.dataset.healthSpecialistPaymentAction;
       let notes=null;

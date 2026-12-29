@@ -132,7 +132,8 @@
   };
 
   const bookingStatusLabel=(value)=>({
-    awaiting_payment_verification:'Awaiting LEOGO payment verification',
+    awaiting_payment_verification:'Reservation / payment verification',
+    awaiting_customer_confirmation:'Please confirm service received',
     requested:'Sent to Health Specialist',
     accepted:'Accepted',
     declined:'Declined',
@@ -156,10 +157,26 @@
         '<div><span>'+esc(row.booking_reference||'Booking')+'</span><strong>'+esc(row.service_name||'Health Service')+'</strong><small>'+esc(row.specialist_name||row.provider_name||'Health Specialist')+'</small></div>'+
         '<div><b>'+esc(bookingStatusLabel(row.booking_status))+'</b><small>'+safeDate(row.preferred_date)+' · '+esc(String(row.preferred_time||'').slice(0,5))+' · '+esc(String(row.service_mode||'').replaceAll('_',' '))+'</small></div>'+
         '<div><small>LEOGO booking fee</small><strong>'+money(row.booking_fee_kes)+'</strong></div>'+
+        '<div><small>Payment: '+esc(row.payment_status)+'</small>'+(row.refund_status==='pending'?'<strong>Refund awaiting reconciliation</strong>':row.refund_status==='recorded'?'<strong>Refund recorded by Admin</strong>':'')+'</div>'+
+        (row.reservation_expires_at&&['awaiting_payment','rejected'].includes(row.payment_status)&&Number(row.booking_fee_kes)>0?'<form data-health-booking-receipt="'+esc(row.id)+'"><p>'+((row.booking_status==='cancelled'||new Date(row.reservation_expires_at)<=new Date())?'Reservation closed. Do not pay; report only an earlier payment.':'Reserved until '+esc(new Date(row.reservation_expires_at).toLocaleString('en-KE',{timeZone:'Africa/Nairobi'}))+'. Pay '+money(row.booking_fee_kes)+' to '+esc(row.payment_destination?.account_type==='mpesa_paybill'?'Paybill':'Till')+' '+esc(row.payment_destination?.number||'')+(row.payment_destination?.account_number?' / account '+esc(row.payment_destination.account_number):''))+'</p><label>M-Pesa reference or message<input name="receipt" required minlength="6"></label><button type="submit">Submit payment for verification</button><p data-booking-feedback></p></form>':'')+
+        (['awaiting_payment_verification','requested','accepted'].includes(row.booking_status)?'<button type="button" data-health-booking-cancel="'+esc(row.id)+'">Cancel booking</button>':'')+
+        (row.booking_status==='awaiting_customer_confirmation'?'<button type="button" data-health-booking-confirm="'+esc(row.id)+'">Confirm service received</button>':'')+
       '</article>'
     ).join('');
   };
 
+  $('#customerHealthSpecialistBookingList')?.addEventListener('submit',async event=>{
+    const f=event.target.closest('[data-health-booking-receipt]');if(!f)return;event.preventDefault();const b=f.querySelector('button');b.disabled=true;
+    try{const {error}=await client.rpc('customer_submit_health_specialist_payment',{p_booking_id:f.dataset.healthBookingReceipt,p_payment_message:f.elements.receipt.value.trim()});if(error)throw error;await loadCustomerBookings();}
+    catch(e){f.querySelector('[data-booking-feedback]').textContent=e.message||'Could not submit; do not pay again.';}finally{b.disabled=false;}
+  });
+  $('#customerHealthSpecialistBookingList')?.addEventListener('click',async event=>{
+    const b=event.target.closest('[data-health-booking-cancel],[data-health-booking-confirm]');if(!b)return;
+    const confirm=Boolean(b.dataset.healthBookingConfirm);
+    if(!window.confirm(confirm?'Confirm you actually received this service?':'Cancel this appointment? Any verified booking fee must be reconciled for refund.'))return;b.disabled=true;
+    try{const {error}=await client.rpc(confirm?'customer_confirm_health_specialist_completion':'customer_cancel_health_specialist_booking',{p_booking_id:b.dataset.healthBookingConfirm||b.dataset.healthBookingCancel});if(error)throw error;await loadCustomerBookings();}
+    catch(e){window.alert(e.message||'Booking action failed.');}finally{b.disabled=false;}
+  });
   const loadCustomerBookings=async()=>{
     if(!window.leogoAuth?.isAuthenticated?.()){
       customerBookings=[];
@@ -232,7 +249,7 @@
       '<span><small>LEOGO booking fee due now</small><strong>'+money(bookingFee)+'</strong></span>'+
       '<span><small>Expected duration</small><strong>'+Number(service.duration_minutes||0)+' min</strong></span>';
     $('#healthSpecialistModalBookingFee').textContent=money(bookingFee);
-    $('#healthSpecialistPaymentAccount').innerHTML=paymentDetailsHtml();
+    $('#healthSpecialistPaymentAccount').innerHTML='';
 
     const user=window.leogoAuth?.getUser?.()||null;
     const meta=user?.user_metadata||{};
@@ -324,12 +341,12 @@
         p_preferred_time:$('#healthSpecialistPreferredTime').value,
         p_service_mode:$('#healthSpecialistBookingMode').value,
         p_customer_notes:$('#healthSpecialistCustomerNotes').value.trim()||null,
-        p_payment_message:$('#healthSpecialistPaymentMessage').value.trim()
+        p_payment_message:null
       });
       if(error)throw error;
-      $('#healthSpecialistBookingFormStatus').textContent='✓ Booking '+(data?.booking_reference||'')+' submitted. LEOGO will verify the booking fee before sending it to the Health Specialist.';
+      $('#healthSpecialistBookingFormStatus').textContent='✓ Booking '+(data?.booking_reference||'')+' reserved. Open My Health Specialist bookings for payment instructions.';
       await loadCustomerBookings();
-      window.setTimeout(closeBooking,2200);
+      window.setTimeout(()=>{closeBooking();$('#customerHealthSpecialistBookings')?.scrollIntoView({behavior:'smooth'});},1200);
     }catch(error){
       $('#healthSpecialistBookingFormStatus').textContent=error?.message||'Health Specialist booking could not be submitted.';
     }finally{

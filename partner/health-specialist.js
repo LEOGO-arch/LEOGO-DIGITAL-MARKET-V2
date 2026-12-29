@@ -143,6 +143,7 @@
     accepted:'Accepted',
     declined:'Declined',
     completed:'Completed',
+    awaiting_customer_confirmation:'Awaiting customer confirmation',
     cancelled:'Cancelled'
   }[value]||String(value||'').replaceAll('_',' '));
 
@@ -184,7 +185,7 @@
         (row.provider_notes?'<p class="health-specialist-booking-note"><b>Your note:</b> '+esc(row.provider_notes)+'</p>':'')+
         (row.payment_status!=='verified_paid'&&row.booking_status!=='cancelled'?'<div class="restricted-notice">Wait for LEOGO Admin to verify the booking fee before accepting this booking.</div>':'')+
         (canRespond?'<div class="product-actions"><button type="button" data-health-booking-action="accepted" data-health-booking-id="'+esc(row.id)+'">Accept Booking</button><button type="button" class="secondary" data-health-booking-action="declined" data-health-booking-id="'+esc(row.id)+'">Decline</button></div>':'')+
-        (canComplete?'<div class="product-actions"><button type="button" data-health-booking-action="completed" data-health-booking-id="'+esc(row.id)+'">Mark Service Completed</button></div>':'')+
+        (canComplete?'<div class="product-actions"><button type="button" data-health-booking-action="completed" data-health-booking-id="'+esc(row.id)+'">Request customer confirmation</button></div>':'')+
       '</article>';
     }).join('');
 

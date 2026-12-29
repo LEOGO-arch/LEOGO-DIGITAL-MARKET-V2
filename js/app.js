@@ -2198,7 +2198,24 @@
     return walletCheckoutReady;
   };
 
+  let healthReservationKey=null,healthReservationFingerprint=null;
   function syncSelectedPaymentPresentation() {
+    const healthOnly=cartHasSource('health_medicine')&&!cartHasSource('seller');
+    paymentMethodButtons?.forEach(b=>{b.querySelectorAll('small').forEach(n=>{if(n.querySelector('[data-admin-managed="mpesa-till-number"],[data-admin-managed="mpesa-paybill-number"],#checkoutPaybillAccountNumber')){n.hidden=healthOnly;n.style.display=healthOnly?'none':'';}});});
+    if(healthOnly){
+      if(lppDepositForm)lppDepositForm.hidden=true;
+      if(walletCheckoutPanel)walletCheckoutPanel.hidden=true;
+      if(standardPaymentProof)standardPaymentProof.hidden=true;
+      if(checkoutPaymentDestination)checkoutPaymentDestination.hidden=true;
+      if(paymentRuleNotice)paymentRuleNotice.hidden=true;
+      if(codOrderFirstNote)codOrderFirstNote.hidden=true;
+      if(paymentOrderSummary)paymentOrderSummary.hidden=true;
+      if(makeCheckoutOrder){makeCheckoutOrder.hidden=!['till','paybill','cod'].includes(selectedCheckoutPayment);makeCheckoutOrder.textContent='Reserve Health Order';}
+      if(standardPaymentActions)standardPaymentActions.hidden=false;
+      if(selectedPaymentStatus)selectedPaymentStatus.textContent='Reserve before paying';
+      return;
+    }
+    if(makeCheckoutOrder&&!makeCheckoutOrder.disabled)makeCheckoutOrder.textContent='Make Order';
     const due=checkoutExternalAmountDueNumber();
 
     if(!selectedCheckoutPayment){
@@ -2550,6 +2567,33 @@
   });
 
   makeCheckoutOrder?.addEventListener('click', async () => {
+    if(cartHasSource('health_medicine')&&!cartHasSource('seller')){
+      if(makeCheckoutOrder.disabled)return;
+      makeCheckoutOrder.disabled=true;
+      try{
+        if(!['till','paybill','cod'].includes(selectedCheckoutPayment))throw new Error('Choose the official payment method.');
+        if(healthCartRequiresPrescription()&&!await refreshRxReview().catch(()=>false))throw new Error('A current pharmacist review is required before reservation.');
+        const pickup=checkoutDeliveryZone?.value==='pickup'?selectedPickupStation():null;
+        const items=rxItems().map((item,index)=>({...item,...(index===0&&rxCurrent()?{prescription_path:rxReview.prescription_path,prescription_review_id:rxReview.review_id}:{})}));
+        const args={p_items:items,p_receiver_name:document.getElementById('checkoutReceiverName')?.value.trim(),p_contact_number:document.getElementById('checkoutContactNumber')?.value.trim(),p_delivery_zone:checkoutDeliveryZone?.value,p_county:checkoutCounty?.value||null,p_sub_county:checkoutSubCounty?.value||null,p_estate:document.getElementById('checkoutEstate')?.value.trim()||null,p_landmark:document.getElementById('checkoutLandmark')?.value.trim()||null,p_location_link:document.getElementById('checkoutLocationLink')?.value.trim()||null,p_pickup_station_id:pickup?.id||null,p_payment_method:selectedCheckoutPayment,p_payment_message:null};
+        const fingerprint=JSON.stringify([rxOwner(),args]);
+        if(fingerprint!==healthReservationFingerprint){
+          const hash=await globalThis.crypto?.subtle?.digest('SHA-256',new TextEncoder().encode(fingerprint));
+          const digest=hash?Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join(''):null;
+          let stored=null;try{stored=JSON.parse(sessionStorage.getItem('leogo-health-reservation-v1')||'null');}catch(_error){}
+          healthReservationKey=digest&&stored?.digest===digest?stored.key:globalThis.crypto?.randomUUID?.();healthReservationFingerprint=fingerprint;
+          try{if(digest&&healthReservationKey)sessionStorage.setItem('leogo-health-reservation-v1',JSON.stringify({digest,key:healthReservationKey}));}catch(_error){}
+        }
+        if(!healthReservationKey)throw new Error('Secure reservation requires an updated browser.');
+        args.p_items[0].reservation_key=healthReservationKey;
+        const {data,error}=await window.leogoAuth.client.rpc('customer_create_health_medicine_order',args);
+        if(error||!data?.order_id)throw error||new Error('Reservation not confirmed. Do not pay.');
+        testCart=[];saveTestCart();rxReview=null;healthReservationKey=null;healthReservationFingerprint=null;try{sessionStorage.removeItem('leogo-health-reservation-v1');}catch(_error){}renderTestCart();
+        await loadCustomerMarketplaceOrders();showCustomerOrderInActivity(data.order_id,{updates:true});
+      }catch(e){if(paymentStepStatus)paymentStepStatus.textContent=e.message||'Reservation failed. Do not pay.';}
+      finally{makeCheckoutOrder.disabled=false;}
+      return;
+    }
     if(!await checkHealthDeliveryScope(paymentStepStatus))return;
     if(healthCartRequiresPrescription()&&!await refreshRxReview().catch(()=>false)){if(paymentStepStatus)paymentStepStatus.textContent='Prescription review changed or expired. Do not pay. Contact Customer Care if you already paid.';return;}
     if(testCart.length&&testCart.every(item=>cartItemSource(item)==='seller')){
@@ -4796,6 +4840,7 @@
     cancelled:'Cancelled'
   }[status] || String(status || '').replaceAll('_',' '));
   const customerPaymentText = (status) => ({
+    awaiting_payment:'Reserved • awaiting payment',
     submitted:'Payment submitted — verifying',verified_paid:'Paid',cod_due:'COD — due on delivery',cod_paid:'Paid on delivery',rejected:'Payment rejected'
   }[status] || String(status || '').replaceAll('_',' '));
   const customerDeliveryStatusText = (status) => ({
@@ -5118,6 +5163,10 @@
       const paymentCorrectionForm=order.order_source!=='health_medicine'&&['till','paybill'].includes(order.payment_method)&&['submitted','rejected'].includes(order.payment_status)&&['placed','processing'].includes(order.order_status)
         ? '<form class="cod-fee-activity-form" data-marketplace-payment-correction data-order-id="'+receiptEscape(order.id)+'"><strong>'+ (order.payment_status==='rejected'?'Correct rejected payment proof':'Correct submitted payment proof')+'</strong><p>Use the reference from your original payment. Do not pay again just to correct a reference.</p><label>Official payment reference or confirmation<textarea name="payment_reference" rows="2" minlength="6" maxlength="600" required></textarea></label><button type="submit">Submit corrected reference</button><p data-payment-correction-feedback role="status"></p></form>':'';
       const healthOrder=order.order_source==='health_medicine';
+      const healthReceiptOpen=healthOrder&&order.reservation_key&&(['awaiting_payment','rejected'].includes(order.payment_status)||order.cod_delivery_fee_status==='rejected')&&Number(order.payment_method==='cod'?order.delivery_fee_kes:order.grand_total_kes)>0;
+      const healthExpired=order.order_status==='cancelled'||(order.reservation_expires_at&&new Date(order.reservation_expires_at)<=new Date());
+      const hDest=order.payment_destination||{};
+      const healthPaymentForm=healthReceiptOpen?'<form class="cod-fee-activity-form" data-health-receipt="'+receiptEscape(order.id)+'"><strong>'+ (healthExpired?'Reservation closed • report payment already sent':'Reserved until '+receiptEscape(customerOrderFormatDate(order.reservation_expires_at)))+'</strong><p>'+ (healthExpired?'Do not pay. If you already paid, report the original receipt for refund review.':'Pay '+money(order.payment_method==='cod'?order.delivery_fee_kes:order.grand_total_kes)+' to '+receiptEscape(hDest.account_type==='mpesa_paybill'?'Paybill':'Till')+' '+receiptEscape(hDest.number||'')+(hDest.account_number?' / account '+receiptEscape(hDest.account_number):'')+'. Use only this reserved payment destination.')+'</p><label>Original M-Pesa reference or message<textarea name="payment_reference" required minlength="6" maxlength="1000"></textarea></label><button type="submit">Submit payment for verification</button><p data-health-receipt-status role="status"></p></form>':'';
       const canConfirmHealth=healthOrder&&order.order_status==='handed_to_leogo'&&order.health_dispatch_state==='proof_recorded'&&['verified_paid','cod_paid'].includes(order.payment_status);
       const canCancelHealth=healthOrder&&['placed','accepted','preparing','ready_for_handover'].includes(order.order_status)&&!order.health_cancel_requested_at&&order.health_dispatch_state==='not_dispatched';
       const healthDetails=healthOrder?'<div class="cod-fee-activity-status">Health delivery: '+receiptEscape(String(order.health_dispatch_state||'not_dispatched').replaceAll('_',' '))+(order.health_tracking_reference?' · Tracking '+receiptEscape(order.health_tracking_reference):'')+(order.health_cancel_requested_at?' · Cancellation requested':'')+(order.health_refund_status==='pending'?' · Refund pending reconciliation: '+money(order.health_refund_due_kes):order.health_refund_status==='recorded'?' · Refund recorded by Admin':'')+'</div><p data-health-customer-feedback role="status"></p>':'';
@@ -5132,7 +5181,7 @@
         '<div class="customer-order-compact-actions">'+actionButtons+'</div>'+healthDetails+
         '<div class="customer-order-expanded" data-order-expanded hidden>'+
           '<div class="customer-order-expanded-head"><span>ORDER DETAILS & UPDATES</span><small>'+customerOrderHistory(order).length+' updates</small></div>'+
-          '<ul>'+items+'</ul>'+feeForm+paymentCorrectionForm+customerPointsOrderSummaryHtml(order)+'<div class="customer-order-sellers">'+sellers+'</div>'+rider+
+          '<ul>'+items+'</ul>'+feeForm+paymentCorrectionForm+healthPaymentForm+customerPointsOrderSummaryHtml(order)+'<div class="customer-order-sellers">'+sellers+'</div>'+rider+
           '<div class="customer-order-history-wrap"><div class="customer-order-history-title"><span>ORDER HISTORY</span><strong>'+customerOrderHistory(order).length+' updates</strong></div>'+customerOrderTimelineHtml(order,false)+'</div>'+
           (completed&&order.order_source!=='health_medicine' ? customerReviewBoxHtml(order) : '')+
         '</div>'+
@@ -5281,6 +5330,12 @@
     loadAftersalesItems(orderId);
   };
 
+  customerShellModal?.addEventListener('submit',async(event)=>{
+    const form=event.target.closest?.('[data-health-receipt]');if(!form)return;event.preventDefault();
+    const button=form.querySelector('button');button.disabled=true;const fb=form.querySelector('[data-health-receipt-status]');
+    try{const {data,error}=await window.leogoAuth.client.rpc('customer_submit_health_order_payment',{p_order_id:form.dataset.healthReceipt,p_payment_message:form.elements.payment_reference.value.trim()});if(error)throw error;fb.textContent=data?.expired?'Receipt reported for refund review. Do not pay again.':'Payment evidence submitted.';await loadCustomerMarketplaceOrders();}
+    catch(e){fb.textContent=e.message||'Submission failed. Do not pay again.';}finally{button.disabled=false;}
+  });
   customerShellModal?.addEventListener('click',async(event)=>{
     const healthAction=event.target.closest?.('[data-health-confirm-receipt],[data-health-cancel-request]');
     if(healthAction){

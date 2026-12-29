@@ -44,6 +44,7 @@
       '<label style="display:grid;gap:5px">Transaction reference (if available)<input name="reference" type="text" maxlength="41" placeholder="e.g. ABC1234567" autocomplete="off" style="width:100%;padding:10px;border:1px solid #aab4c5;border-radius:8px"></label>' +
       '<label style="display:grid;gap:5px">Transaction time — EAT (if reference unavailable)<input name="time" type="datetime-local" style="width:100%;padding:10px;border:1px solid #aab4c5;border-radius:8px"></label>' +
       (strictEvidence?'<p style="margin:0;font-size:14px">Confirm the exact official reference matches the customer submission, actual amount received, and recipient account. Do not rely on a forwarded message.</p><label style="display:grid;gap:5px">Verified amount received (KSh)<input name="receivedAmount" type="number" min="0.01" step="0.01" max="100000000" required></label><label><input name="recipientVerified" type="checkbox" required> I independently verified the receiving account and actual payment.</label>':'') +
+      (details?.healthPayment?'<label>Actual receiving Till or Paybill/account<input name="healthDestination" required autocomplete="off"></label><label>Original payer phone from official receipt (+254…)<input name="healthPayer" required autocomplete="off"></label>':'') +
       (details?'<p data-marketplace-expected style="margin:0;font-size:14px"></p>':'') +
       (details?.destination?.legacy?'<label><input name="legacyRecipientVerified" type="checkbox" required> I checked the original receiving account for this historical order, not just the current assignment.</label>':'') +
       '<p role="alert" data-error style="margin:0;color:#b42318;font-size:13px" hidden></p>' +
@@ -87,8 +88,14 @@
       if(details&&(amount!==Number(details.amount_kes)||(details.requires_customer_match&&ref!==details.submitted_reference)||!details.destination||(details.destination.legacy&&!card.elements.legacyRecipientVerified?.checked))){
         error.hidden=false;error.textContent='Match the official receiving account, exact amount and submitted reference. If the customer reference is missing or wrong, request a correction.';return;
       }
+      if(details?.healthPayment&&(String(card.elements.healthDestination.value).trim()!==details.destination.verification_key||!/^\+254[17][0-9]{8}$/.test(String(card.elements.healthPayer.value).trim()))){
+        error.hidden=false;error.textContent='Enter the independently verified receiving account and original payer phone in +254 format.';return;
+      }
       finish([
         ref ? 'Payment notification reference: ' + ref : '',
+        details?.healthPayment?'Verified amount KES: '+amount.toFixed(2):'',
+        details?.healthPayment?'Verified destination: '+String(card.elements.healthDestination.value).trim():'',
+        details?.healthPayment?'Verified original payer: '+String(card.elements.healthPayer.value).trim():'',
         strictEvidence?'Verified received amount (KSh): '+amount.toFixed(2):'',
         strictEvidence?'Payment recipient verified: yes':'',
         details?.destination?.legacy?'Original receiving account verified: yes':'',
@@ -104,6 +111,7 @@
     const marketplaceKind=rpcName==='admin_verify_marketplace_order_payment'?'marketplace_order':rpcName==='admin_review_cod_delivery_fee'?'cod_upfront':null;
     const aftersalesKind=rpcName==='admin_aftersales_verify_return_shipping_payment'?'aftersales_return_shipping':rpcName==='admin_aftersales_exchange_decide_cost'?'aftersales_exchange_delivery':null;
     const serviceKind=rpcName==='admin_verify_service_quotation_payment'?'service_request_fee':rpcName==='admin_verify_service_labour_payment'?'service_labour':rpcName==='admin_review_partner_billing_payment'?'service_subscription':null;
+    const healthKind=rpcName==='admin_review_health_medicine_order_payment'?'health_medicine_order':rpcName==='admin_review_health_cod_delivery_fee'?'health_cod_upfront':rpcName==='admin_review_health_specialist_booking_payment'?'health_specialist_booking':null;
     const strictBase=Boolean(marketplaceKind||aftersalesKind)||rpcName==='review_wallet_deposit'||rpcName==='admin_review_wallet_loan_repayment'||rpcName==='admin_review_vacant_house_viewing_payment'||(rpcName==='admin_review_approval'&&args?.p_kind==='wallet_deposit');
     const request = pendingForm.then(async() => {
       let details=null;
@@ -114,7 +122,12 @@
         if(!details?.destination||!Number.isFinite(Number(details.amount_kes))||Number(details.amount_kes)<=0)throw new Error('Official receiving account or expected amount is unavailable. Reconcile before approving.');
       }
       if(serviceKind){const result=await originalRpc('admin_get_service_payment_review',{p_record_id:args.p_request_id||args.p_payment_id,p_kind:serviceKind});if(result.error)throw new Error(result.error.message||'Cannot load service payment details');details=result.data?{...result.data,servicePayment:true}:null;if(serviceKind!=='service_subscription'||details){if(!details?.destination||!(Number(details.amount_kes)>0))throw new Error('Official LEOGO service receiving account or expected amount unavailable. Reconcile before approving.');}}
-      const strictEvidence=strictBase||Boolean(serviceKind&&details);
+      if(healthKind){
+        const result=await originalRpc('admin_get_health_payment_review',{p_record_id:args.p_order_id||args.p_booking_id,p_kind:healthKind});
+        if(result.error)throw new Error(result.error.message||'Cannot load Health payment review');
+        details=result.data;if(!details?.destination?.verification_key||!details?.submitted_reference||!(Number(details.amount_kes)>0))throw new Error('Original Health payment snapshot or reference is unavailable. Reconcile before approving.');
+      }
+      const strictEvidence=strictBase||Boolean(serviceKind&&details)||Boolean(healthKind);
       const evidence=await captureEvidence(strictEvidence,details);return {evidence,strictEvidence};
     });
     pendingForm = request.then(() => undefined, () => undefined);
@@ -133,3 +146,4 @@
   db.rpc = (name,args,options) => window.leogoRequirePaymentNotification(name,args,originalRpc,options);
   Object.defineProperty(db,'__leogoPaymentNoticeGuardInstalled',{value:true});
 })();
+
