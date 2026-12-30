@@ -51,12 +51,22 @@
         '<td><span class="admin-health-type">'+esc(typeLabel(row.business_type))+'</span></td>'+
         '<td><strong>'+esc([row.town,row.sub_county,row.county].filter(Boolean).join(' · ')||'—')+'</strong><small>'+esc(row.location_details||'')+'</small></td>'+
         '<td><span class="status-chip '+esc(row.application_status)+'">'+esc(String(row.application_status||'').replaceAll('_',' '))+'</span>'+
-        (row.business_type==='pharmacy'&&row.application_status==='approved'?(pharmacyChecksAvailable?'<div class="admin-health-note">'+(pharmacyChecks.get(row.user_id)?.active?'Physical verification valid through '+esc(pharmacyChecks.get(row.user_id).valid_until):'Physical pharmacist verification required')+'</div><div class="admin-health-order-actions"><button type="button" data-pharmacy-verify="'+esc(row.user_id)+'">Record physical verification</button>'+(pharmacyChecks.get(row.user_id)?.active?'<button type="button" data-pharmacy-revoke="'+esc(row.user_id)+'">Revoke verification</button>':'')+'</div>':'<div class="admin-health-note">Verification status unavailable. Refresh.</div>'):'')+'</td>'+
+        (row.business_type==='pharmacy'&&row.application_status==='approved'?(pharmacyChecksAvailable?'<div class="admin-health-note">'+(pharmacyChecks.get(row.user_id)?.active?'Physical verification valid through '+esc(pharmacyChecks.get(row.user_id).valid_until):'Physical pharmacist verification required')+'</div><div class="admin-health-order-actions"><button type="button" data-pharmacy-verify="'+esc(row.user_id)+'">Record physical verification</button>'+(pharmacyChecks.get(row.user_id)?.active?'<button type="button" data-pharmacy-revoke="'+esc(row.user_id)+'">Revoke verification</button>':'')+'</div>':'<div class="admin-health-note">Verification status unavailable. Refresh.</div>'):'')+(row.business_type==='health_specialist'&&row.application_status==='approved'?'<div class="admin-health-note">'+(row.specialist_verified?'Specialist physical licence verified':'Physical professional verification required')+'</div><div class="admin-health-order-actions"><button type="button" data-specialist-verify="'+esc(row.user_id)+'">Verify specialist licence</button>'+(row.specialist_verified?'<button type="button" data-specialist-revoke="'+esc(row.user_id)+'">Revoke verification</button>':'')+'</div>':'')+'</td>'+
         '<td>'+(row.business_type==='health_specialist'
           ? Number(row.service_count||0)+' service'+(Number(row.service_count||0)===1?'':'s')
           : Number(row.product_count||0)+' product'+(Number(row.product_count||0)===1?'':'s'))+'</td>'+
         '<td><strong>'+esc(row.phone||'')+'</strong><small>'+esc(row.email||'')+'</small></td>'+
       '</tr>').join(''):'<tr><td colspan="6">No Health & Medicine partners registered yet.</td></tr>';
+      partnerTable.querySelectorAll('[data-specialist-verify],[data-specialist-revoke]').forEach(b=>b.addEventListener('click',async()=>{
+        const verify=Boolean(b.dataset.specialistVerify),id=b.dataset.specialistVerify||b.dataset.specialistRevoke;
+        const reg=verify?window.prompt('Physically verified practitioner registration reference:',''):null;
+        const body=verify?window.prompt('Verified professional regulatory body:',''):null;
+        const expiry=verify?window.prompt('Current licence expiry YYYY-MM-DD:',''):null;
+        const notes=window.prompt('Record independent identity and qualification evidence or reason for revocation:','');
+        if(!notes||notes.trim().length<10||(verify&&(!reg||!body||!expiry)))return;b.disabled=true;
+        try{const {error}=await db.rpc('admin_health_verify_specialist',{p_provider_id:id,p_decision:verify?'verify':'revoke',p_registration:reg,p_regulatory_body:body,p_valid_until:expiry,p_notes:notes});if(error)throw error;await load();}
+        catch(e){window.alert(e.message||'Verification failed.');}finally{b.disabled=false;}
+      }));
       partnerTable.querySelectorAll('[data-pharmacy-verify],[data-pharmacy-revoke]').forEach(button=>button.addEventListener('click',async()=>{
         const id=button.dataset.pharmacyVerify||button.dataset.pharmacyRevoke;
         const row=partners.find(p=>p.user_id===id);if(!row)return;
@@ -147,6 +157,7 @@
           const expected=op==='refund'?Number(row.health_refund_due_kes):op==='settlement'?Number(row.items_subtotal_kes):Number(row.grand_total_kes)-(row.cod_delivery_fee_status==='verified'?Number(row.delivery_fee_kes):0);
           const entered=window.prompt('Enter actual verified amount (expected KSh '+expected+'). No payment will be initiated:',String(expected));if(entered===null||!Number.isFinite(Number(entered))||Number(entered)!==expected)return;amount=Number(entered);
         }
+        if(op==='refund'){notes=window.prompt('Original payer phone independently verified on original receipt and refund transfer (+254…):','');if(!notes)return;}
         if(!window.confirm('Record this verified Health order action? It will not initiate any payment.'))return;
         const original=button.textContent;button.disabled=true;button.textContent='Saving…';const feedback=$('#adminHealthOrderStatus');
         try{const {error}=await db.rpc('admin_health_order_operation',{p_order_id:row.id,p_action:op,p_reference:ref,p_amount:amount,p_notes:notes});if(error)throw error;if(feedback){feedback.textContent='Health order action recorded and audited.';feedback.className='form-status success';}await load();}

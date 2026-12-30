@@ -1,0 +1,158 @@
+BEGIN;
+-- STAGING ONLY: fixtures use synthetic user IDs and an invalid test account. Never run on production.
+-- This entire fixture must execute inside an explicit rollback transaction in STAGING ONLY.
+create temp table health_qa_results(check_name text);
+do $qa$
+declare
+ a uuid:=gen_random_uuid(); c uuid:=gen_random_uuid(); c2 uuid:=gen_random_uuid(); p uuid:=gen_random_uuid(); d uuid:=gen_random_uuid(); product uuid:=gen_random_uuid(); product2 uuid:=gen_random_uuid(); svc uuid:=gen_random_uuid(); acc uuid:=gen_random_uuid();
+ k uuid:=gen_random_uuid(); pharm uuid:=gen_random_uuid(); rx uuid:=gen_random_uuid(); review uuid; rxorder uuid; cod uuid; o uuid; o2 uuid;b uuid;b2 uuid;b3 uuid; j jsonb; notes text; amt numeric; refused boolean;
+begin
+ insert into auth.users(id,email) values(a,a||'@example.invalid'),(c,c||'@example.invalid'),(c2,c2||'@example.invalid'),(p,p||'@example.invalid'),(d,d||'@example.invalid');
+ insert into public.admin_users(user_id,display_name,role,status) values(a,'Synthetic Health QA','super_admin','active');
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ insert into public.payment_accounts(id,display_name,account_type,till_number,business_name,status,created_by,updated_by) values(acc,'STAGING TEST ONLY','mpesa_till','999999999','SYNTHETIC ONLY','active',a,a);
+ insert into public.payment_account_assignments(function_code,account_id,assigned_by) values('marketplace_orders',acc,a),('transport_payments',acc,a),('service_payments',acc,a) on conflict(function_code) do update set account_id=excluded.account_id;
+ insert into public.health_medicine_accounts(user_id,business_name,owner_name,id_number,phone,business_type,county,sub_county,town,location_details,business_id_document_path,application_status,availability_status,approved_at,approved_by,regulatory_licence_path,professional_certificate_path)
+ values(p,'QA Supplies','QA Owner','QA-ONLY','+254700000001','medical_supplies','Siaya','Bondo','Bondo','Fixture only',p||'/qa-id.pdf','approved','open',now(),a,null,null),
+ (d,'QA Specialist','QA Practitioner','QA-ONLY','+254700000002','health_specialist','Siaya','Bondo','Bondo','Fixture only',d||'/qa-id.pdf','approved','open',now(),a,d||'/licence.pdf',d||'/certificate.pdf');
+ insert into storage.objects(bucket_id,name) values('health-medicine-verification',d||'/licence.pdf'),('health-medicine-verification',d||'/certificate.pdf');
+ insert into public.health_medicine_products(id,provider_id,product_name,product_kind,medicine_classification,requires_prescription,price_kes,quantity_available,measurement_unit,image_path,availability_status,order_mode,approval_status,approved_at,approved_by)
+ values(product,p,'QA Supply A','medical_supply','non_medicine',false,100,1,'piece',p||'/qa.png','available','cart','approved',now(),a),(product2,p,'QA Supply B','medical_supply','non_medicine',false,100,1,'piece',p||'/qa2.png','available','cart','approved',now(),a);
+ insert into public.health_specialist_services(id,provider_id,service_name,specialty,consultation_fee_kes,duration_minutes,service_mode,listing_status,approval_status,approved_at,approved_by)
+ values(svc,d,'QA appointment','QA service',100,60,'both','active','approved',now(),a);
+ if jsonb_array_length(public.public_list_health_specialist_services()->'services')<>0 then raise exception 'unverified specialist exposed';end if;
+ insert into health_qa_results values('unverified specialist hidden');
+ if has_function_privilege('anon','public.admin_get_health_payment_review(uuid,text)','execute') or has_function_privilege('anon','public.customer_submit_health_order_payment(uuid,text)','execute') or has_function_privilege('anon','public.admin_health_verify_specialist(uuid,text,text,text,date,text)','execute') then raise exception 'Sensitive RPC granted anonymously';end if;
+ insert into health_qa_results values('anonymous sensitive RPC execution denied');
+ perform set_config('request.jwt.claim.sub',c::text,true);
+ refused:=false;begin perform public.admin_health_verify_specialist(d,'verify','QA-REG','QA-BODY',current_date+10,'physical QA fixture only');exception when others then refused:=true;end;if not refused then raise exception 'nonadmin verified clinician';end if;
+ insert into health_qa_results values('non-admin cannot verify credentials');
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ perform public.admin_health_verify_specialist(d,'verify','QA-REG','QA-BODY',current_date+10,'physical QA fixture only');
+ if jsonb_array_length(public.public_list_health_specialist_services()->'services')<>1 then raise exception 'verified specialist missing';end if;
+ insert into health_qa_results values('verified specialist appears');
+ perform set_config('request.jwt.claim.sub',c::text,true);
+ refused:=false;begin perform public.customer_create_health_medicine_order(jsonb_build_array(jsonb_build_object('product_id',product,'quantity',1)), 'QA','+254700000003','cbd','Siaya','Bondo','QA estate','QA landmark',null,null,'till','QAREF001');exception when others then refused:=true;end;if not refused then raise exception 'legacy payment bypass';end if;
+ insert into health_qa_results values('legacy pay-before-reserve blocked');
+ j:=public.customer_create_health_medicine_order(jsonb_build_array(jsonb_build_object('product_id',product,'quantity',1,'reservation_key',k)), 'QA','+254700000003','cbd','Siaya','Bondo','QA estate','QA landmark',null,null,'till',null);o:=(j->>'order_id')::uuid;
+ if (select quantity_available from public.health_medicine_products where id=product)<>0 or j->>'payment_status'<>'awaiting_payment' then raise exception 'reserve failed';end if;
+ insert into health_qa_results values('reserve deducts stock before showing payment');
+ j:=public.customer_create_health_medicine_order(jsonb_build_array(jsonb_build_object('product_id',product,'quantity',1,'reservation_key',k)), 'QA','+254700000003','cbd','Siaya','Bondo','QA estate','QA landmark',null,null,'till',null);
+ if (j->>'order_id')::uuid<>o then raise exception 'retry duplicated';end if;
+ insert into health_qa_results values('idempotent retry');
+ perform set_config('request.jwt.claim.sub',c2::text,true);
+ refused:=false;begin perform public.customer_create_health_medicine_order(jsonb_build_array(jsonb_build_object('product_id',product,'quantity',1,'reservation_key',gen_random_uuid())), 'QA','+254700000004','cbd','Siaya','Bondo','QA estate','QA landmark',null,null,'till',null);exception when others then refused:=true;end;if not refused then raise exception 'oversold';end if;
+ refused:=false;begin perform public.customer_submit_health_order_payment(o,'QAREF001');exception when others then refused:=true;end;if not refused then raise exception 'other customer accepted';end if;
+ insert into health_qa_results values('last stock unavailable to another customer'),('cross-account proof denied');
+ perform set_config('request.jwt.claim.sub',c::text,true);
+ update public.health_medicine_orders set reservation_expires_at=now()-interval '1 minute' where id=o;
+ perform public.customer_submit_health_order_payment(o,'QAREF001');
+ if (select order_status from public.health_medicine_orders where id=o)<>'cancelled' or (select quantity_available from public.health_medicine_products where id=product)<>1 then raise exception 'late reservation not released';end if;
+ insert into health_qa_results values('expired reservation restores stock and retains late receipt');
+ amt:=(select grand_total_kes from public.health_medicine_orders where id=o);
+ notes:='Payment notification reference: QAREF001'||chr(10)||'Verified amount KES: '||amt||chr(10)||'Verified destination: 999999999'||chr(10)||'Verified original payer: +254700000003';
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ refused:=false;begin perform public.admin_review_health_medicine_order_payment(o,'verify',replace(notes,'Verified amount KES: '||amt,'Verified amount KES: 1'));exception when others then refused:=true;end;if not refused then raise exception 'wrong amount accepted';end if;
+ refused:=false;begin perform public.admin_review_health_medicine_order_payment(o,'verify',replace(notes,'QAREF001','QAREF999'));exception when others then refused:=true;end;if not refused then raise exception 'wrong reference accepted';end if;
+ refused:=false;begin perform public.admin_review_health_medicine_order_payment(o,'verify',replace(notes,'999999999','888888888'));exception when others then refused:=true;end;if not refused then raise exception 'wrong destination accepted';end if;
+ insert into health_qa_results values('wrong amount denied'),('wrong transaction denied'),('wrong account denied');
+ perform public.admin_review_health_medicine_order_payment(o,'verify',notes);
+ if (select health_refund_status from public.health_medicine_orders where id=o)<>'pending' then raise exception 'late payment did not become refund';end if;
+ insert into health_qa_results values('late receipt verified into refund queue');
+ refused:=false;begin perform public.admin_health_order_operation(o,'refund','QAREFUND001',amt,'+254700000999');exception when others then refused:=true;end;if not refused then raise exception 'wrong refund payer accepted';end if;
+ perform public.admin_health_order_operation(o,'refund','QAREFUND001',amt,'+254700000003');
+ insert into health_qa_results values('wrong refund recipient denied'),('exact verified refund recorded');
+ perform set_config('request.jwt.claim.sub',c2::text,true);
+ j:=public.customer_create_health_medicine_order(jsonb_build_array(jsonb_build_object('product_id',product,'quantity',1,'reservation_key',gen_random_uuid())), 'QA','+254700000004','cbd','Siaya','Bondo','QA estate','QA landmark',null,null,'till',null);o2:=(j->>'order_id')::uuid;
+ perform public.customer_submit_health_order_payment(o2,'QAREF001');
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ refused:=false;begin perform public.admin_review_health_medicine_order_payment(o2,'verify',notes);exception when others then refused:=true;end;if not refused then raise exception 'reused receipt accepted';end if;
+ insert into health_qa_results values('duplicate official payment receipt denied');
+ perform set_config('request.jwt.claim.sub',c::text,true);
+ j:=public.customer_create_health_specialist_booking(svc,'QA','+254700000003',current_date+2,'10:00','in_person',null,null);b:=(j->>'booking_id')::uuid;
+ if (select payment_status from public.health_specialist_bookings where id=b)<>'awaiting_payment' then raise exception 'booking did not reserve';end if;
+ insert into health_qa_results values('specialist reserves slot before payment');
+ perform set_config('request.jwt.claim.sub',c2::text,true);
+ refused:=false;begin perform public.customer_create_health_specialist_booking(svc,'QA','+254700000004',current_date+2,'10:30','in_person',null,null);exception when others then refused:=true;end;if not refused then raise exception 'overlap accepted';end if;
+ j:=public.customer_create_health_specialist_booking(svc,'QA','+254700000004',current_date+2,'11:00','in_person',null,null);b2:=(j->>'booking_id')::uuid;
+ insert into health_qa_results values('overlapping booking denied'),('adjacent appointment permitted');
+ perform set_config('request.jwt.claim.sub',c::text,true);
+ perform public.customer_submit_health_specialist_payment(b,'QASPEC001');
+ amt:=(select booking_fee_kes from public.health_specialist_bookings where id=b);
+ notes:='Payment notification reference: QASPEC001'||chr(10)||'Verified amount KES: '||amt||chr(10)||'Verified destination: 999999999'||chr(10)||'Verified original payer: +254700000003';
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ j:=public.admin_get_health_payment_review(b,'health_specialist_booking');
+ if j->>'submitted_reference'<>'QASPEC001' or j->'destination'->>'verification_key'<>'999999999' then raise exception 'wrong admin review snapshot';end if;
+ insert into health_qa_results values('Admin review uses frozen account and exact submitted receipt');
+ perform public.admin_review_health_specialist_booking_payment(b,'verify',notes);
+ perform set_config('request.jwt.claim.sub',d::text,true);
+ perform public.health_specialist_update_booking_status(b,'declined','QA declined');
+ if (select refund_status from public.health_specialist_bookings where id=b)<>'pending' then raise exception 'decline did not queue refund';end if;
+ insert into health_qa_results values('declined paid specialist booking creates refund due');
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ refused:=false;begin perform public.admin_record_health_specialist_refund(b,amt,'QASPECREF01','+254700000999');exception when others then refused:=true;end;if not refused then raise exception 'wrong specialist recipient accepted';end if;
+ perform public.admin_record_health_specialist_refund(b,amt,'QASPECREF01','+254700000003');
+ refused:=false;begin perform public.admin_record_health_specialist_refund(b,amt,'QASPECREF02','+254700000003');exception when others then refused:=true;end;if not refused then raise exception 'duplicate specialist refund accepted';end if;
+ insert into health_qa_results values('wrong specialist refund recipient denied'),('specialist refund recorded once');
+ perform set_config('request.jwt.claim.sub',c2::text,true);
+ perform public.customer_submit_health_specialist_payment(b2,'QASPEC002');
+ amt:=(select booking_fee_kes from public.health_specialist_bookings where id=b2);
+ notes:='Payment notification reference: QASPEC002'||chr(10)||'Verified amount KES: '||amt||chr(10)||'Verified destination: 999999999'||chr(10)||'Verified original payer: +254700000004';
+ perform set_config('request.jwt.claim.sub',a::text,true);perform public.admin_review_health_specialist_booking_payment(b2,'verify',notes);
+ perform set_config('request.jwt.claim.sub',d::text,true);perform public.health_specialist_update_booking_status(b2,'accepted',null);
+ refused:=false;begin perform public.health_specialist_update_booking_status(b2,'completed',null);exception when others then refused:=true;end;if not refused then raise exception 'premature completion accepted';end if;
+ update public.health_specialist_bookings set preferred_date=current_date-1 where id=b2;
+ perform public.health_specialist_update_booking_status(b2,'completed',null);
+ if (select booking_status from public.health_specialist_bookings where id=b2)<>'awaiting_customer_confirmation' then raise exception 'provider completed alone';end if;
+ perform set_config('request.jwt.claim.sub',c::text,true);
+ refused:=false;begin perform public.customer_confirm_health_specialist_completion(b2);exception when others then refused:=true;end;if not refused then raise exception 'wrong customer completed';end if;
+ perform set_config('request.jwt.claim.sub',c2::text,true);perform public.customer_confirm_health_specialist_completion(b2);
+ if (select booking_status from public.health_specialist_bookings where id=b2)<>'completed' then raise exception 'customer not confirmed';end if;
+ insert into health_qa_results values('provider cannot complete early'),('provider completion awaits customer'),('different customer cannot confirm'),('customer confirms completion');
+ perform set_config('request.jwt.claim.sub',a::text,true);perform public.admin_health_verify_specialist(d,'revoke',null,null,null,'QA credential revocation');
+ if jsonb_array_length(public.public_list_health_specialist_services()->'services')<>0 then raise exception 'revoked service visible';end if;
+ insert into health_qa_results values('revoked specialist removed from bookings');
+ -- COD upfront uses the frozen transport destination; no medicine preparation until verification.
+ perform set_config('request.jwt.claim.sub',c::text,true);
+ j:=public.customer_create_health_medicine_order(jsonb_build_array(jsonb_build_object('product_id',product2,'quantity',1,'reservation_key',gen_random_uuid())), 'QA','+254700000003','cbd','Siaya','Bondo','QA estate','QA landmark',null,null,'cod',null);cod:=(j->>'order_id')::uuid;
+ perform public.customer_submit_health_order_payment(cod,'QACOD001');
+ perform set_config('request.jwt.claim.sub',p::text,true);
+ refused:=false;begin perform public.health_medicine_update_order_status(cod,'accepted');exception when others then refused:=true;end;if not refused then raise exception 'COD accepted before fee verification';end if;
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ amt:=(select delivery_fee_kes from public.health_medicine_orders where id=cod);
+ notes:='Payment notification reference: QACOD001'||chr(10)||'Verified amount KES: '||amt||chr(10)||'Verified destination: 999999999'||chr(10)||'Verified original payer: +254700000003';
+ perform public.admin_review_health_cod_delivery_fee(cod,true,notes);
+ perform set_config('request.jwt.claim.sub',p::text,true);
+ perform public.health_medicine_update_order_status(cod,'accepted');perform public.health_medicine_update_order_status(cod,'preparing');perform public.health_medicine_update_order_status(cod,'ready_for_handover');perform public.health_medicine_update_order_status(cod,'handed_to_leogo');
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ perform public.admin_health_order_operation(cod,'dispatch','QATRACK001',null,null);
+ perform public.admin_health_order_operation(cod,'proof','QAPROOF001',null,'QA test proof verified');
+ amt:=(select grand_total_kes-delivery_fee_kes from public.health_medicine_orders where id=cod);
+ perform public.admin_health_order_operation(cod,'cod_collection','QACODBAL001',amt,null);
+ perform set_config('request.jwt.claim.sub',c::text,true);perform public.customer_confirm_health_delivery(cod);
+ perform set_config('request.jwt.claim.sub',a::text,true);
+ perform public.admin_health_order_operation(cod,'settlement','QASETTLE001',100,null);
+ insert into health_qa_results values('COD prep blocked before exact fee verification'),('COD handover dispatch proof reconciliation and settlement work');
+ -- Existing prescription workflow remains mandatory; uploading a fake path or changing cart cannot bypass it.
+ insert into auth.users(id,email) values(pharm,pharm||'@example.invalid');
+ insert into public.health_medicine_accounts(user_id,business_name,owner_name,id_number,phone,business_type,county,sub_county,town,location_details,business_id_document_path,application_status,availability_status,approved_at,approved_by,regulatory_licence_path)
+ values(pharm,'QA Pharmacy','QA Pharmacist','QA-ONLY','+254700000005','pharmacy','Siaya','Bondo','Bondo','Fixture only',pharm||'/qa-id.pdf','approved','open',now(),a,pharm||'/licence.pdf');
+ insert into storage.objects(bucket_id,name) values('health-medicine-verification',pharm||'/licence.pdf'),('health-prescriptions',c||'/fake-qa-prescription.pdf');
+ insert into public.health_medicine_products(id,provider_id,product_name,product_kind,medicine_classification,requires_prescription,price_kes,quantity_available,measurement_unit,image_path,availability_status,order_mode,approval_status)
+ values(rx,pharm,'QA synthetic Rx','pharmaceutical','prescription_required',true,100,2,'piece',pharm||'/qa.png','available','cart','pending');
+ perform public.admin_health_verify_pharmacy(pharm,'verify','QA Pharmacist','QA-REG','QA-PREMISES',current_date+10,'QA only independent physical review');
+ perform public.admin_review_health_medicine_product(rx,'approve','Classification verified: prescription; QA synthetic fixture');
+ refused:=false;begin update storage.objects set name=pharm||'/tamper.pdf' where bucket_id='health-medicine-verification' and name=pharm||'/licence.pdf';exception when others then refused:=true;end;if not refused then raise exception 'verified document replaced';end if;
+ perform set_config('request.jwt.claim.sub',c::text,true);
+ refused:=false;begin perform public.customer_create_health_medicine_order(jsonb_build_array(jsonb_build_object('product_id',rx,'quantity',1,'reservation_key',gen_random_uuid())), 'QA','+254700000003','cbd','Siaya','Bondo','QA estate','QA landmark',null,null,'till',null);exception when others then refused:=true;end;if not refused then raise exception 'Rx review bypass';end if;
+ j:=public.customer_submit_health_prescription_review(jsonb_build_array(jsonb_build_object('product_id',rx,'quantity',1)),c||'/fake-qa-prescription.pdf');review:=(j->>'review_id')::uuid;
+ perform set_config('request.jwt.claim.sub',pharm::text,true);perform public.health_review_prescription(review,'approved',null);
+ perform set_config('request.jwt.claim.sub',c::text,true);
+ refused:=false;begin perform public.customer_create_health_medicine_order(jsonb_build_array(jsonb_build_object('product_id',rx,'quantity',2,'reservation_key',gen_random_uuid(),'prescription_path',c||'/fake-qa-prescription.pdf','prescription_review_id',review)), 'QA','+254700000003','cbd','Siaya','Bondo','QA estate','QA landmark',null,null,'till',null);exception when others then refused:=true;end;if not refused then raise exception 'changed rx cart accepted';end if;
+ j:=public.customer_create_health_medicine_order(jsonb_build_array(jsonb_build_object('product_id',rx,'quantity',1,'reservation_key',gen_random_uuid(),'prescription_path',c||'/fake-qa-prescription.pdf','prescription_review_id',review)), 'QA','+254700000003','cbd','Siaya','Bondo','QA estate','QA landmark',null,null,'till',null);rxorder:=(j->>'order_id')::uuid;
+ if (select status from private.health_prescription_reviews where id=review)<>'consumed' then raise exception 'Rx review was not consumed';end if;
+ insert into health_qa_results values('verified clinical document cannot be replaced'),('Rx requires approved clinical review before reserve'),('changed prescription cart denied'),('approved exact Rx cart reserves and consumes review');
+
+end $qa$;
+select count(*) as passed,jsonb_agg(check_name) as checks from health_qa_results;
+ROLLBACK;
